@@ -1,5 +1,5 @@
 import { importShared } from './__federation_fn_import-JrT3xvdd.js';
-import { f as fmtBytes, I as ISSUE_COLOR, a as ISSUE_LABEL, d as describeError, u as unwrapResponse } from './utils-BhF9eHO_.js';
+import { f as fmtBytes, I as ISSUE_COLOR, a as ISSUE_LABEL, d as describeError, u as unwrapResponse } from './utils-BCz0Q74G.js';
 
 const _export_sfc = (sfc, props) => {
   const target = sfc.__vccOpts || sfc;
@@ -1566,6 +1566,6 @@ return (_ctx, _cache) => {
 }
 
 };
-const Page = /*#__PURE__*/_export_sfc(_sfc_main, [['__scopeId',"data-v-32d7e545"]]);
+const Page = /*#__PURE__*/_export_sfc(_sfc_main, [['__scopeId',"data-v-5472b4ff"]]);
 
 export { Page as default };

@@ -10,7 +10,7 @@ MoviePilot **v3** 插件市场仓库。
 | 插件 | 版本 | 状态 |
 |---|---|---|
 | [站点等级看板](plugins/sitelevelboard) `SiteLevelBoard` | v1.0.0 | 把绑定站点的等级 / 下一级条件 / ETA / 全部阶梯 / 保号与封号风险汇成一页，附全站对比与流量时间线；内置 290 个域名的全指标等级规则库 + 等级名别名表，兼容 SQLite / PostgreSQL |
-| [做种诊断与迁移](plugins/seeddoctor) `SeedDoctor` | v1.0.0 | PT 站点换域名 / Tracker 批量替换（干跑预览 + 一键回滚）、跨下载器路径共享保护的废种安全分诊，以及 Tracker 批量异常巡检（兼容 qBittorrent v4/v5 + Transmission） |
+| [做种诊断与迁移](plugins/seeddoctor) `SeedDoctor` | v1.0.1 | PT 站点换域名 / Tracker 批量替换（干跑预览 + 一键回滚）、跨下载器路径共享保护的废种安全分诊，以及 Tracker 批量异常巡检（兼容 qBittorrent v4/v5 + Transmission） |
 
 ## 安装
 

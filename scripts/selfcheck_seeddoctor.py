@@ -107,6 +107,12 @@ def main() -> int:
     print("[4] 脱敏与路径包含引擎")
     masked = mod.mask_tracker_url("https://tracker.old.org/announce.php?passkey=abcdef1234567890&foo=1")
     check("passkey 查询参数已脱敏", "abcdef1234567890" not in masked and "abcd***890" in masked, masked)
+    masked_mt = mod.mask_tracker_url("https://tracker.m-team.io/announce?credential=c2lnbj0wNGE5MjhiYzJjYjhhYTZi")
+    check("credential 查询参数已脱敏", "c2lnbj0wNGE5MjhiYzJjYjhhYTZi" not in masked_mt and "***" in masked_mt, masked_mt)
+    masked_rs = mod.mask_tracker_url("https://rousi.pro/tracker/a8c5f2c0537ca8199b435309d45ed407/announce")
+    check("/tracker/<hex>/ 路径凭据已脱敏", "a8c5f2c0537ca8199b435309d45ed407" not in masked_rs and "a8c5***407" in masked_rs, masked_rs)
+    check("启用插件与定时巡检解耦(enabled=True, patrol_enabled=False → 亮绿灯但不挂定时任务)",
+          inst.get_state() is True and inst.get_service() == [])
     check("同名目录边界不误判(/data/movie vs /data/movie2)",
           not mod.paths_overlap("/data/movie", "/data/movie2"))
     check("父子目录包含判定命中", mod.paths_overlap("/data/movie", "/data/movie/sub.mkv"))
