@@ -82,12 +82,12 @@ TIMEOUT_PATTERNS = (
     "bad gateway",
 )
 
-# 脱敏正则:隐藏 URL 查询参数与路径中的 passkey / token / authkey / key / sign
+# 脱敏正则:隐藏 URL 查询参数与路径中的 passkey / credential / token / authkey / key / sign
 _SECRET_QS_RE = re.compile(
-    r"([?&](?:passkey|token|authkey|auth|key|sign|secret|pid)=)([^&#\s]+)",
+    r"([?&](?:passkey|credential|token|authkey|auth|key|sign|secret|pid)=)([^&#\s]+)",
     re.I,
 )
-_SECRET_PATH_RE = re.compile(r"(/announce(?:\.php)?/)([0-9a-fA-F]{16,64})(/|$)")
+_SECRET_PATH_RE = re.compile(r"(/(?:announce(?:\.php)?|tracker)/)([0-9a-fA-F]{16,64})(/|$)")
 
 BATCH_DELETE_SIZE = 50
 MAX_HISTORY_RECORDS = 30
@@ -636,6 +636,7 @@ class TriageExecutePayload(BaseModel):
 
 class ConfigPayload(BaseModel):
     enabled: Optional[bool] = None
+    patrol_enabled: Optional[bool] = None
     notify: Optional[bool] = None
     notify_channel: Optional[str] = None
     cron: Optional[str] = None
@@ -651,14 +652,15 @@ class SeedDoctor(_PluginBase):
     plugin_name = "做种诊断与迁移"
     plugin_desc = "PT 站点换域名/Tracker 批量替换(带干跑与一键回滚)、跨下载器路径共享保护的废种安全分诊，以及 Tracker 批量异常巡检。"
     plugin_icon = "https://raw.githubusercontent.com/mao0824/MoviePilot-Plugins/main/icons/seed-doctor.png"
-    plugin_version = "1.0.0"
+    plugin_version = "1.0.1"
     plugin_author = "Niven"
     author_url = "https://github.com/mao0824"
     plugin_config_prefix = "seeddoctor_"
     plugin_order = 56
     auth_level = 1
 
-    _enabled: bool = False
+    _enabled: bool = True
+    _patrol_enabled: bool = False
     _notify: bool = True
     _notify_channel: str = ""
     _cron: str = "30 9 * * *"
@@ -673,7 +675,8 @@ class SeedDoctor(_PluginBase):
 
     def init_plugin(self, config: dict = None):
         cfg = config or {}
-        self._enabled = bool(cfg.get("enabled", False))
+        self._enabled = bool(cfg.get("enabled", True))
+        self._patrol_enabled = bool(cfg.get("patrol_enabled", False))
         self._notify = cfg.get("notify", True)
         self._notify_channel = (cfg.get("notify_channel") or "").strip()
         self._cron = (cfg.get("cron") or "30 9 * * *").strip()
@@ -683,6 +686,10 @@ class SeedDoctor(_PluginBase):
             self._alert_threshold = 10
         self._protected_paths = str(cfg.get("protected_paths") if cfg.get("protected_paths") is not None else "/media").strip()
         self._debug = bool(cfg.get("debug", False))
+        logger.info(
+            f"【SeedDoctor】初始化完成: 启用={self._enabled} | 定时巡检={self._patrol_enabled}"
+            f"({self._cron}) | 保护路径={parse_protected_prefixes(self._protected_paths)}"
+        )
 
     def get_state(self) -> bool:
         return self._enabled
@@ -692,7 +699,7 @@ class SeedDoctor(_PluginBase):
         return "vue", "dist/assets"
 
     def get_service(self) -> List[Dict[str, Any]]:
-        if not self._enabled:
+        if not self._enabled or not self._patrol_enabled:
             return []
         if len([x for x in (self._cron or "").split() if x]) != 5:
             return []
@@ -730,7 +737,8 @@ class SeedDoctor(_PluginBase):
 
     def get_form(self) -> Tuple[List[dict], Dict[str, Any]]:
         return [], {
-            "enabled": False,
+            "enabled": True,
+            "patrol_enabled": False,
             "notify": True,
             "notify_channel": "",
             "cron": "30 9 * * *",
@@ -802,6 +810,9 @@ class SeedDoctor(_PluginBase):
         }
         with self._cache_lock:
             self._scan_cache = snap
+        logger.info(
+            f"【SeedDoctor】扫描完成: 下载器 {len(dl_meta)} 个 | 种子 {len(torrents)} 个"
+        )
         return snap
 
     def _invalidate_cache(self) -> None:
@@ -973,6 +984,10 @@ class SeedDoctor(_PluginBase):
                     "rolled_back": False,
                 })
                 self._invalidate_cache()
+            logger.info(
+                f"【SeedDoctor】Tracker 批量替换完成: {mask_tracker_url(old_p)} → {mask_tracker_url(new_p)}"
+                f" | 成功 {len(ok_items)} / 失败 {len(failed)} | 快照 {snapshot_id or '-'}"
+            )
 
             return schemas.Response(success=True, message=f"完成:成功 {len(ok_items)} 条,失败 {len(failed)} 条", data={
                 "success_count": len(ok_items),
@@ -1138,6 +1153,10 @@ class SeedDoctor(_PluginBase):
                 "rolled_back": False,
             })
             self._invalidate_cache()
+            logger.info(
+                f"【SeedDoctor】废种清理完成: 成功 {ok_cnt} / 失败 {fail_cnt}"
+                f" | 降级保护 {downgraded} | 预计释放 {reclaimed_bytes / (1024**3):.2f} GiB"
+            )
             return schemas.Response(success=fail_cnt == 0, message=(
                 f"清理完成:成功 {ok_cnt} 个" + (f", 失败 {fail_cnt} 个" if fail_cnt else "")
                 + (f"(后端护栏已自动保护 {downgraded} 个共享/受保护文件不删盘)" if downgraded else "")

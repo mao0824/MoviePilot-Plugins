@@ -1,5 +1,5 @@
 import { importShared } from './__federation_fn_import-JrT3xvdd.js';
-import { d as describeError, u as unwrapResponse } from './utils-BhF9eHO_.js';
+import { d as describeError, u as unwrapResponse } from './utils-BCz0Q74G.js';
 
 const {createElementVNode:_createElementVNode,resolveComponent:_resolveComponent,openBlock:_openBlock,createBlock:_createBlock,createCommentVNode:_createCommentVNode,toDisplayString:_toDisplayString,createTextVNode:_createTextVNode,withCtx:_withCtx,createVNode:_createVNode} = await importShared('vue');
 
@@ -29,7 +29,8 @@ const message = ref('');
 const messageType = ref('success');
 
 const form = ref({
-  enabled: false,
+  enabled: true,
+  patrol_enabled: false,
   notify: true,
   notify_channel: '',
   cron: '30 9 * * *',
@@ -130,8 +131,8 @@ return (_ctx, _cache) => {
     class: "pa-4"
   }, {
     default: _withCtx(() => [
-      _cache[13] || (_cache[13] = _createElementVNode("div", { class: "text-h6 mb-1" }, "做种诊断与迁移 · 配置", -1)),
-      _cache[14] || (_cache[14] = _createElementVNode("div", { class: "text-caption text-medium-emphasis mb-3" }, " 下载器自动复用 MoviePilot 系统设置中的 qBittorrent 与 Transmission，无需重复填写账号密码。 ", -1)),
+      _cache[14] || (_cache[14] = _createElementVNode("div", { class: "text-h6 mb-1" }, "做种诊断与迁移 · 配置", -1)),
+      _cache[15] || (_cache[15] = _createElementVNode("div", { class: "text-caption text-medium-emphasis mb-3" }, " 下载器自动复用 MoviePilot 系统设置中的 qBittorrent 与 Transmission，无需重复填写账号密码。 ", -1)),
       (loading.value)
         ? (_openBlock(), _createBlock(_component_VProgressLinear, {
             key: 0,
@@ -160,8 +161,8 @@ return (_ctx, _cache) => {
       }, {
         default: _withCtx(() => [
           _createVNode(_component_VCardTitle, { class: "text-subtitle-2" }, {
-            default: _withCtx(() => [...(_cache[7] || (_cache[7] = [
-              _createTextVNode("① 定时异常巡检", -1)
+            default: _withCtx(() => [...(_cache[8] || (_cache[8] = [
+              _createTextVNode("① 通用与定时异常巡检", -1)
             ]))]),
             _: 1
           }),
@@ -172,13 +173,13 @@ return (_ctx, _cache) => {
                 default: _withCtx(() => [
                   _createVNode(_component_VCol, {
                     cols: "12",
-                    md: "4"
+                    md: "3"
                   }, {
                     default: _withCtx(() => [
                       _createVNode(_component_VSwitch, {
                         modelValue: form.value.enabled,
                         "onUpdate:modelValue": _cache[0] || (_cache[0] = $event => ((form.value.enabled) = $event)),
-                        label: "启用定时异常巡检",
+                        label: "启用插件",
                         "hide-details": ""
                       }, null, 8, ["modelValue"])
                     ]),
@@ -186,12 +187,26 @@ return (_ctx, _cache) => {
                   }),
                   _createVNode(_component_VCol, {
                     cols: "12",
-                    md: "4"
+                    md: "3"
+                  }, {
+                    default: _withCtx(() => [
+                      _createVNode(_component_VSwitch, {
+                        modelValue: form.value.patrol_enabled,
+                        "onUpdate:modelValue": _cache[1] || (_cache[1] = $event => ((form.value.patrol_enabled) = $event)),
+                        label: "定时异常巡检",
+                        "hide-details": ""
+                      }, null, 8, ["modelValue"])
+                    ]),
+                    _: 1
+                  }),
+                  _createVNode(_component_VCol, {
+                    cols: "12",
+                    md: "3"
                   }, {
                     default: _withCtx(() => [
                       _createVNode(_component_VSwitch, {
                         modelValue: form.value.notify,
-                        "onUpdate:modelValue": _cache[1] || (_cache[1] = $event => ((form.value.notify) = $event)),
+                        "onUpdate:modelValue": _cache[2] || (_cache[2] = $event => ((form.value.notify) = $event)),
                         label: "异常时发送通知",
                         "hide-details": ""
                       }, null, 8, ["modelValue"])
@@ -200,12 +215,12 @@ return (_ctx, _cache) => {
                   }),
                   _createVNode(_component_VCol, {
                     cols: "12",
-                    md: "4"
+                    md: "3"
                   }, {
                     default: _withCtx(() => [
                       _createVNode(_component_VSwitch, {
                         modelValue: form.value.debug,
-                        "onUpdate:modelValue": _cache[2] || (_cache[2] = $event => ((form.value.debug) = $event)),
+                        "onUpdate:modelValue": _cache[3] || (_cache[3] = $event => ((form.value.debug) = $event)),
                         label: "详细日志",
                         "hide-details": ""
                       }, null, 8, ["modelValue"])
@@ -227,7 +242,7 @@ return (_ctx, _cache) => {
                     default: _withCtx(() => [
                       _createVNode(_component_VTextField, {
                         modelValue: form.value.cron,
-                        "onUpdate:modelValue": _cache[3] || (_cache[3] = $event => ((form.value.cron) = $event)),
+                        "onUpdate:modelValue": _cache[4] || (_cache[4] = $event => ((form.value.cron) = $event)),
                         label: "巡检周期(cron)",
                         placeholder: "30 9 * * *",
                         density: "compact",
@@ -244,7 +259,7 @@ return (_ctx, _cache) => {
                     default: _withCtx(() => [
                       _createVNode(_component_VTextField, {
                         modelValue: form.value.alert_threshold,
-                        "onUpdate:modelValue": _cache[4] || (_cache[4] = $event => ((form.value.alert_threshold) = $event)),
+                        "onUpdate:modelValue": _cache[5] || (_cache[5] = $event => ((form.value.alert_threshold) = $event)),
                         modelModifiers: { number: true },
                         type: "number",
                         label: "单域名异常告警阈值(个)",
@@ -262,7 +277,7 @@ return (_ctx, _cache) => {
                     default: _withCtx(() => [
                       _createVNode(_component_VTextField, {
                         modelValue: form.value.notify_channel,
-                        "onUpdate:modelValue": _cache[5] || (_cache[5] = $event => ((form.value.notify_channel) = $event)),
+                        "onUpdate:modelValue": _cache[6] || (_cache[6] = $event => ((form.value.notify_channel) = $event)),
                         label: "通知渠道(留空=全部)",
                         density: "compact",
                         variant: "outlined",
@@ -274,7 +289,7 @@ return (_ctx, _cache) => {
                 ]),
                 _: 1
               }),
-              _cache[8] || (_cache[8] = _createElementVNode("div", { class: "text-caption text-medium-emphasis mt-2" }, " 当同一 Tracker 域名的异常种子数（未注册 / 超时 / 缺文件）达到阈值时发一条汇总提醒，支持去重防轰炸；手动诊断与迁移不受开关影响。 ", -1))
+              _cache[9] || (_cache[9] = _createElementVNode("div", { class: "text-caption text-medium-emphasis mt-2" }, " 当同一 Tracker 域名的异常种子数（未注册 / 超时 / 缺文件）达到阈值时发一条汇总提醒，支持去重防轰炸；手动诊断与迁移不受开关影响。 ", -1))
             ]),
             _: 1
           })
@@ -287,7 +302,7 @@ return (_ctx, _cache) => {
       }, {
         default: _withCtx(() => [
           _createVNode(_component_VCardTitle, { class: "text-subtitle-2" }, {
-            default: _withCtx(() => [...(_cache[9] || (_cache[9] = [
+            default: _withCtx(() => [...(_cache[10] || (_cache[10] = [
               _createTextVNode("② 废种清理安全护栏（受保护路径）", -1)
             ]))]),
             _: 1
@@ -297,7 +312,7 @@ return (_ctx, _cache) => {
             default: _withCtx(() => [
               _createVNode(_component_VTextarea, {
                 modelValue: form.value.protected_paths,
-                "onUpdate:modelValue": _cache[6] || (_cache[6] = $event => ((form.value.protected_paths) = $event)),
+                "onUpdate:modelValue": _cache[7] || (_cache[7] = $event => ((form.value.protected_paths) = $event)),
                 label: "受保护路径前缀(每行一个,命中者强制禁止删除磁盘文件)",
                 rows: "3",
                 density: "compact",
@@ -305,7 +320,7 @@ return (_ctx, _cache) => {
                 "hide-details": "",
                 placeholder: "/media\n/downloads/keep"
               }, null, 8, ["modelValue"]),
-              _cache[10] || (_cache[10] = _createElementVNode("div", { class: "text-caption text-medium-emphasis mt-2" }, [
+              _cache[11] || (_cache[11] = _createElementVNode("div", { class: "text-caption text-medium-emphasis mt-2" }, [
                 _createTextVNode(" 命中以上前缀的种子，以及跨下载器/跨站点共享目录的种子，后端二次校验会"),
                 _createElementVNode("b", null, "强制锁定仅删除种子条目（deleteFiles=false）"),
                 _createTextVNode("，绝不误删媒体库或辅种文件。 ")
@@ -324,7 +339,7 @@ return (_ctx, _cache) => {
           loading: saving.value,
           onClick: save
         }, {
-          default: _withCtx(() => [...(_cache[11] || (_cache[11] = [
+          default: _withCtx(() => [...(_cache[12] || (_cache[12] = [
             _createTextVNode(" 保存配置 ", -1)
           ]))]),
           _: 1
@@ -335,7 +350,7 @@ return (_ctx, _cache) => {
           loading: testing.value,
           onClick: testNotify
         }, {
-          default: _withCtx(() => [...(_cache[12] || (_cache[12] = [
+          default: _withCtx(() => [...(_cache[13] || (_cache[13] = [
             _createTextVNode(" 测试通知 ", -1)
           ]))]),
           _: 1

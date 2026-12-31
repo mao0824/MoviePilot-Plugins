@@ -16,7 +16,8 @@ const message = ref('')
 const messageType = ref('success')
 
 const form = ref({
-  enabled: false,
+  enabled: true,
+  patrol_enabled: false,
   notify: true,
   notify_channel: '',
   cron: '30 9 * * *',
@@ -109,13 +110,14 @@ async function testNotify() {
     <VAlert v-if="message" :type="messageType" variant="tonal" density="compact" class="mb-3">{{ message }}</VAlert>
 
     <VCard variant="outlined" class="mb-3">
-      <VCardTitle class="text-subtitle-2">① 定时异常巡检</VCardTitle>
+      <VCardTitle class="text-subtitle-2">① 通用与定时异常巡检</VCardTitle>
       <VDivider />
       <VCardText>
         <VRow dense>
-          <VCol cols="12" md="4"><VSwitch v-model="form.enabled" label="启用定时异常巡检" hide-details /></VCol>
-          <VCol cols="12" md="4"><VSwitch v-model="form.notify" label="异常时发送通知" hide-details /></VCol>
-          <VCol cols="12" md="4"><VSwitch v-model="form.debug" label="详细日志" hide-details /></VCol>
+          <VCol cols="12" md="3"><VSwitch v-model="form.enabled" label="启用插件" hide-details /></VCol>
+          <VCol cols="12" md="3"><VSwitch v-model="form.patrol_enabled" label="定时异常巡检" hide-details /></VCol>
+          <VCol cols="12" md="3"><VSwitch v-model="form.notify" label="异常时发送通知" hide-details /></VCol>
+          <VCol cols="12" md="3"><VSwitch v-model="form.debug" label="详细日志" hide-details /></VCol>
         </VRow>
         <VRow dense class="mt-2">
           <VCol cols="12" md="4">
