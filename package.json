@@ -19,5 +19,19 @@
       "v0.4.0": "公开发布级全面打磨:①彻底消除本地站点 ID 兜底(内置规则改纯域名主键,零张冠李戴风险);②数据库访问优先走 MP v3 ORM(SessionFactory),原生兼容 SQLite 与 PostgreSQL,回退只读 SQLite 并适配自定义 CONFIG_PATH 且自动读取 token 列;③重构 PT-depiler 导入脚本(修复 groupType='user' 误杀、剥离 alternative 子块、补齐 upload/seedingBonus/bonus/seeding/seedingSize/nameAka),规则库从 172 域名扩充至 290 域名(含 264 档官方别名);④新增 StageAbove(戏台之上)官方 Bearer Token API 实时抓取(做种积分/等级/H&R)与 Rousi Pro 经验值卡片(支持全站对比显示经验值);⑤修复通知状态覆写 Bug(ETA 通知不再导致等级变化反复触发)、新增危险风险去重、取消每日汇总 6 站截断并加 3800 字符防超限保护;⑥前端优化:修复阶梯当前档暗色对比度、未知 ETA 改中性色胶囊、支持备选路径提示、配置页新增规则库规模显示与测试通知按钮及保存后自动清缓存。",
       "v1.0.0": "正式公开发布 v1.0.0:①新增 4 并发全量刷新与前端 2 秒实时进度轮询;②全站对比表新增保号列(永久/可封存/差N级)、站点搜索与风险/待推动筛选,并新增首次安装零数据开箱引导;③修复 85 个外部站做种积分不可读时虚报 100% 与 99 个空条件档位误报等级名未识别;④历史同日去重与 HTTP 双段超时加固;⑤焕新 512x512 发光圆角图标,补齐 package.v3.json 与 release:true 原生支持 MP v3 市场。"
     }
+  },
+  "SeedDoctor": {
+    "name": "做种诊断与迁移",
+    "description": "PT 站点换域名/Tracker 批量替换(干跑预览+一键无损回滚)、跨下载器路径共享保护的废种安全分诊，以及 Tracker 批量异常定时巡检。",
+    "labels": "站点|下载管理|工具",
+    "version": "1.0.0",
+    "icon": "https://raw.githubusercontent.com/mao0824/MoviePilot-Plugins/main/icons/seed-doctor.png",
+    "author": "Niven",
+    "level": 1,
+    "v3": true,
+    "release": true,
+    "history": {
+      "v1.0.0": "首版正式发布:①全览诊断(原生支持 qBittorrent v4/v5 与 Transmission 3/4,按 Tracker 域名汇总正常/未注册/超时/文件丢失分布);②Tracker 批量迁移(支持前缀/域名/子串三种模式,干跑脱敏预览,自动兼容 qBT v5.2+ url/newUrl 与旧版 origUrl,执行前自动落盘回滚快照支持一键无损撤回,默认平滑汇报防限流);③废种安全分诊(跨下载器+跨站点双向 content_path 包含校验,自动分为独占目录可删盘/共享辅种强制仅删条目/受保护路径强制仅删条目三组,后端二次硬校验护栏+每批50个分批执行);④可选定时异常巡检告警(去重防骚扰)。"
+    }
   }
 }
