@@ -26,6 +26,7 @@
   * **配置页渲染器不绑定点击事件** → 所有按钮只能放**数据页**(``events.click.api``)
 """
 
+import contextlib
 import json
 import os
 import re
@@ -56,8 +57,8 @@ try:
 except Exception:  # pragma: no cover
     NotificationChannel = None
 
-DB_PATH = "/config/user.db"          # mp 自身库(插件就跑在 mp 容器里,直接读)
-SNAPSHOT_DATE = "2026-10-11"          # 内置等级规则快照的日期(UI 上必须显示)
+DB_PATH = "/config/user.db"          # SQLite 默认回退路径(优先走 MP ORM / settings.CONFIG_PATH)
+SNAPSHOT_DATE = "2026-12-31"          # 内置等级规则快照的日期(UI 上必须显示)
 GB = 1024 ** 3                        # 站点阈值按 GiB 口径对齐 NexusPHP
 
 # live_history 的解析口径版本。解析器修了字段/单位/千分位后必须 +1,
@@ -79,18 +80,80 @@ SIZE_UNITS = {"G": GB, "T": 1024 * GB, "M": 1024 ** 2, "K": 1024}
 
 
 # ===========================================================================
-# 内置等级规则快照
-#   来源:PT-depiler(MIT)的站点定义 + 站点页逐项交叉核对(见 docs/07 §4.0/§4.2)
-#   ⚠️ 口径:``interval`` 是「注册时长」需求(周);``download``/``upload`` 是增量口径的
-#      体量需求;``ratio`` 为分享率下限;降级线只作为**风险提示**,不参与晋级计算。
+# 内置人工核对等级规则(纯域名索引,不绑定任何本地站点 ID)
+#   来源:PT-depiler(MIT)的站点定义 + 站点页逐项交叉核对
+#   ⚠️ 口径:``interval`` 是「注册时长」需求(周);``download``/``upload`` 是体量需求;
+#      ``ratio`` 为分享率下限;降级线只作为**风险提示**,不参与晋级计算。
 #   ⚠️ 保号标注以**站点页为准**(站点页与快照冲突时,站点页赢):
-#      PTS  = Extreme User 及以上「永远保留」、Elite 及以上「封存后不被删」  ← /rules.php 原文
-#      PT时间 = Veteran User 及以上「永远保留」、Elite 及以上「封存后不被删」 ← /rules.php 原文
-#      馒头   = Extreme User 及以上「永远保留」(站点不公开,取自 PT-depiler 快照)
+#      PTS / StageAbove = Extreme User 及以上「永远保留」、Elite 及以上「封存后不被删」
+#      PT时间           = Veteran User 及以上「永远保留」、Elite 及以上「封存后不被删」
+#      馒头             = Extreme User 及以上「永远保留」(站点不公开,取自 PT-depiler 快照)
 # ===========================================================================
-LEVEL_SPECS: Dict[int, Dict[str, Any]] = {
+_STAGEABOVE_LADDER: List[Dict[str, Any]] = [
+    {"order": 1, "name": "User", "name_aka": ["看客"], "requirements": [], "privilege": "新用户默认级别"},
+    {"order": 2, "name": "Power User", "name_aka": ["熟客"], "demote_ratio": 0.95,
+     "requirements": [{"key": "interval", "target": 4, "unit": "周"},
+                      {"key": "seeding_bonus", "target": 40000, "unit": "分"},
+                      {"key": "download", "target": 50, "unit": "GB"},
+                      {"key": "ratio", "target": 1.05}],
+     "privilege": "可发布种子;首次升级奖励永久邀请 × 1"},
+    {"order": 3, "name": "Elite User", "name_aka": ["雅士"], "demote_ratio": 1.45, "is_parkable": True,
+     "requirements": [{"key": "interval", "target": 8, "unit": "周"},
+                      {"key": "seeding_bonus", "target": 80000, "unit": "分"},
+                      {"key": "download", "target": 120, "unit": "GB"},
+                      {"key": "ratio", "target": 1.55}],
+     "privilege": "Elite User 及以上:封存账号后不会被删除"},
+    {"order": 4, "name": "Crazy User", "name_aka": ["戏痴"], "demote_ratio": 1.95, "is_parkable": True,
+     "requirements": [{"key": "interval", "target": 15, "unit": "周"},
+                      {"key": "seeding_bonus", "target": 150000, "unit": "分"},
+                      {"key": "download", "target": 300, "unit": "GB"},
+                      {"key": "ratio", "target": 2.05}],
+     "privilege": "得到两个邀请名额;可选择匿名模式"},
+    {"order": 5, "name": "Insane User", "name_aka": ["戏狂"], "demote_ratio": 2.45, "is_parkable": True,
+     "requirements": [{"key": "interval", "target": 25, "unit": "周"},
+                      {"key": "seeding_bonus", "target": 250000, "unit": "分"},
+                      {"key": "download", "target": 500, "unit": "GB"},
+                      {"key": "ratio", "target": 2.55}],
+     "privilege": "可以查看普通日志"},
+    {"order": 6, "name": "Veteran User", "name_aka": ["老票友"], "demote_ratio": 2.95, "is_parkable": True,
+     "requirements": [{"key": "interval", "target": 40, "unit": "周"},
+                      {"key": "seeding_bonus", "target": 400000, "unit": "分"},
+                      {"key": "download", "target": 750, "unit": "GB"},
+                      {"key": "ratio", "target": 3.05}],
+     "privilege": "得到三个邀请名额"},
+    {"order": 7, "name": "Extreme User", "name_aka": ["名票"], "demote_ratio": 3.45,
+     "is_permanent": True, "is_parkable": True,
+     "requirements": [{"key": "interval", "target": 60, "unit": "周"},
+                      {"key": "seeding_bonus", "target": 600000, "unit": "分"},
+                      {"key": "download", "target": 1024, "unit": "GB"},
+                      {"key": "ratio", "target": 3.55}],
+     "privilege": "Extreme User 及以上:永远保留账号"},
+    {"order": 8, "name": "Ultimate User", "name_aka": ["名角"], "demote_ratio": 3.95,
+     "is_permanent": True, "is_parkable": True,
+     "requirements": [{"key": "interval", "target": 80, "unit": "周"},
+                      {"key": "seeding_bonus", "target": 800000, "unit": "分"},
+                      {"key": "download", "target": 1536, "unit": "GB"},
+                      {"key": "ratio", "target": 4.05}],
+     "privilege": "得到五个邀请名额"},
+    {"order": 9, "name": "Nexus Master", "name_aka": ["Stage Master", "台柱"], "demote_ratio": 4.45,
+     "is_permanent": True, "is_parkable": True,
+     "requirements": [{"key": "interval", "target": 100, "unit": "周"},
+                      {"key": "seeding_bonus", "target": 1000000, "unit": "分"},
+                      {"key": "download", "target": 3072, "unit": "GB"},
+                      {"key": "ratio", "target": 4.55}],
+     "privilege": "得到十个邀请名额"},
+]
+
+_STAGEABOVE_KEEP = [{"text": "Extreme User 及以上等级用户会永远保留"},
+                    {"text": "Elite User 及以上等级用户封存账号后不会被删除"}]
+_STAGEABOVE_BAN = [{"text": "封存账号的用户连续 400 天不登录将被删除账号"},
+                   {"text": "未封存账号的用户连续 30 天不登录将被删除账号"},
+                   {"text": "没有流量的用户(上传/下载都为 0)连续 7 天不登录将被删除账号"},
+                   {"text": "过低的分享率会导致严重后果,包括禁止账号(下一级降级线已标注)"}]
+
+BUILTIN_SPECS: Dict[str, Dict[str, Any]] = {
     # ---------------------------------------------------------------- 馒头
-    3: {
+    "m-team.cc": {
         "source": "ptd_snapshot", "snapshot_date": SNAPSHOT_DATE,
         "ladder": [
             {"order": 1, "name": "User", "requirements": [], "privilege": "默认等级"},
@@ -139,73 +202,23 @@ LEVEL_SPECS: Dict[int, Dict[str, Any]] = {
                        {"text": "Veteran User 及以上:封存账号后不会被删除"}],
         "ban_rules": [],
     },
-    # ---------------------------------------------------------------- PTS
-    4: {
-        "source": "site_page", "snapshot_date": SNAPSHOT_DATE,
-        "ladder": [
-            {"order": 1, "name": "User", "requirements": [], "privilege": "新用户默认级别"},
-            {"order": 2, "name": "Power User", "demote_ratio": 0.95,
-             "requirements": [{"key": "interval", "target": 4, "unit": "周"},
-                              {"key": "seeding_bonus", "target": 40000, "unit": "分"},
-                              {"key": "download", "target": 50, "unit": "GB"},
-                              {"key": "ratio", "target": 1.05}],
-             "privilege": "可在每周六中午12点至周日23:59发布种子"},
-            {"order": 3, "name": "Elite User", "demote_ratio": 1.45, "is_parkable": True,
-             "requirements": [{"key": "interval", "target": 8, "unit": "周"},
-                              {"key": "seeding_bonus", "target": 80000, "unit": "分"},
-                              {"key": "download", "target": 120, "unit": "GB"},
-                              {"key": "ratio", "target": 1.55}],
-             "privilege": "Elite User 及以上:封存账号后不会被删除"},
-            {"order": 4, "name": "Crazy User", "demote_ratio": 1.95, "is_parkable": True,
-             "requirements": [{"key": "interval", "target": 15, "unit": "周"},
-                              {"key": "seeding_bonus", "target": 150000, "unit": "分"},
-                              {"key": "download", "target": 300, "unit": "GB"},
-                              {"key": "ratio", "target": 2.05}],
-             "privilege": "得到两个邀请名额;可选择匿名模式"},
-            {"order": 5, "name": "Insane User", "demote_ratio": 2.45, "is_parkable": True,
-             "requirements": [{"key": "interval", "target": 25, "unit": "周"},
-                              {"key": "seeding_bonus", "target": 250000, "unit": "分"},
-                              {"key": "download", "target": 500, "unit": "GB"},
-                              {"key": "ratio", "target": 2.55}],
-             "privilege": "可以查看普通日志"},
-            {"order": 6, "name": "Veteran User", "demote_ratio": 2.95, "is_parkable": True,
-             "requirements": [{"key": "interval", "target": 40, "unit": "周"},
-                              {"key": "seeding_bonus", "target": 400000, "unit": "分"},
-                              {"key": "download", "target": 750, "unit": "GB"},
-                              {"key": "ratio", "target": 3.05}],
-             "privilege": "得到三个邀请名额"},
-            {"order": 7, "name": "Extreme User", "demote_ratio": 3.45,
-             "is_permanent": True, "is_parkable": True,
-             "requirements": [{"key": "interval", "target": 60, "unit": "周"},
-                              {"key": "seeding_bonus", "target": 600000, "unit": "分"},
-                              {"key": "download", "target": 1024, "unit": "GB"},
-                              {"key": "ratio", "target": 3.55}],
-             "privilege": "Extreme User 及以上:永远保留账号"},
-            {"order": 8, "name": "Ultimate User", "demote_ratio": 3.95,
-             "is_permanent": True, "is_parkable": True,
-             "requirements": [{"key": "interval", "target": 80, "unit": "周"},
-                              {"key": "seeding_bonus", "target": 800000, "unit": "分"},
-                              {"key": "download", "target": 1536, "unit": "GB"},
-                              {"key": "ratio", "target": 4.05}],
-             "privilege": "得到五个邀请名额"},
-            {"order": 9, "name": "Nexus Master", "demote_ratio": 4.45,
-             "is_permanent": True, "is_parkable": True,
-             "requirements": [{"key": "interval", "target": 100, "unit": "周"},
-                              {"key": "seeding_bonus", "target": 1000000, "unit": "分"},
-                              {"key": "download", "target": 3072, "unit": "GB"},
-                              {"key": "ratio", "target": 4.55}],
-             "privilege": "得到十个邀请名额"},
-        ],
-        "keep_rules": [{"text": "Extreme User 及以上等级用户会永远保留"},
-                       {"text": "Elite User 及以上等级用户封存账号后不会被删除"}],
-        "ban_rules": [{"text": "封存账号的用户连续 400 天不登录将被删除账号"},
-                      {"text": "未封存账号的用户连续 30 天不登录将被删除账号"},
-                      {"text": "没有流量的用户(上传/下载都为 0)连续 7 天不登录将被删除账号"},
-                      {"text": "过低的分享率会导致严重后果,包括禁止账号(下一级降级线已标注)"}],
+    # ---------------------------------------------------- StageAbove(戏台之上)
+    "stageabove.top": {
+        "source": "ptd_snapshot", "snapshot_date": SNAPSHOT_DATE,
+        "ladder": _STAGEABOVE_LADDER,
+        "keep_rules": _STAGEABOVE_KEEP,
+        "ban_rules": _STAGEABOVE_BAN,
+    },
+    # ---------------------------------------------------- 旧 PTS(ptskit.org 兼容)
+    "ptskit.org": {
+        "source": "ptd_snapshot", "snapshot_date": SNAPSHOT_DATE,
+        "ladder": _STAGEABOVE_LADDER,
+        "keep_rules": _STAGEABOVE_KEEP,
+        "ban_rules": _STAGEABOVE_BAN,
     },
     # ------------------------------------------------------------- PT时间
-    5: {
-        "source": "site_page", "snapshot_date": SNAPSHOT_DATE,
+    "pttime.org": {
+        "source": "ptd_snapshot", "snapshot_date": SNAPSHOT_DATE,
         "ladder": [
             {"order": 0, "name": "Peasant", "requirements": [], "privilege": "婴儿级(处罚档)"},
             {"order": 1, "name": "User", "requirements": [], "privilege": "幼儿园(注册默认)"},
@@ -264,21 +277,16 @@ LEVEL_SPECS: Dict[int, Dict[str, Any]] = {
 
 # ===========================================================================
 # 规则库索引(domain → spec)
-#   * 内置 3 站(馒头/PTS/PT时间)经过人工与站点页核对 → 优先级高于外部规则库
+#   * 内置人工核对域名(馒头/戏台之上/PTS/PT时间)优先级高于外部规则库
 #   * level_specs.json 由 scripts/import_depiler_rules.py 从 PT-depiler(MIT) 生成,
 #     不覆盖内置站;规则日期通过 _meta.date 标注到 UI
 #   * 查找顺序:手动规则 → 站点页解析 → 内置快照 → 外部规则库 → l1_only
+#   * ⚠️ 绝不按本地站点 ID 兜底 —— 不同用户的站点表 ID 顺序完全不同
 # ===========================================================================
-BUILTIN_DOMAIN_MAP = {3: "m-team.cc", 4: "ptskit.org", 5: "pttime.org"}
+BUILTIN_DOMAINS: Set[str] = set(BUILTIN_SPECS.keys())
 RULES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "level_specs.json")
 RULES_DATE = SNAPSHOT_DATE
-LEVEL_SPECS_BY_DOMAIN: Dict[str, Dict[str, Any]] = {}
-
-for _sid, _dom in BUILTIN_DOMAIN_MAP.items():
-    if _sid in LEVEL_SPECS:
-        LEVEL_SPECS_BY_DOMAIN[_dom] = LEVEL_SPECS[_sid]
-if 4 in LEVEL_SPECS:
-    LEVEL_SPECS_BY_DOMAIN["stageabove.top"] = LEVEL_SPECS[4]
+LEVEL_SPECS_BY_DOMAIN: Dict[str, Dict[str, Any]] = dict(BUILTIN_SPECS)
 
 
 def _normalize_ladder(spec: Dict[str, Any]) -> None:
@@ -494,7 +502,7 @@ class SiteLevelBoard(_PluginBase):
     plugin_desc = "把绑定站点的等级、晋级条件、ETA(预计多久到下一级)、保号与封号风险汇成一页,附流量时间线。"
     # 裸文件名只会去 mp 内置 plugin_icon/ 里找(没有我们的图标),所以用本仓库的 raw 地址自带图标
     plugin_icon = "https://raw.githubusercontent.com/mao0824/MoviePilot-Plugins/main/icons/level-board.png"
-    plugin_version = "0.3.0"
+    plugin_version = "0.4.0"
     plugin_author = "Niven"
     author_url = "https://github.com/mao0824"
     plugin_config_prefix = "sitelevelboard_"
@@ -577,6 +585,12 @@ class SiteLevelBoard(_PluginBase):
         self._manual_first = bool(cfg.get("manual_first"))
         self._level_aliases = (cfg.get("level_aliases") or "").strip()
         self._level_alias_map = _parse_alias_rules(self._level_aliases)
+
+        # 配置变更后立刻失效内存缓存,避免新手动规则/别名要等 3 分钟才生效
+        with self._detail_lock:
+            self._detail_cache.clear()
+        with self._live_lock:
+            self._live_cache.clear()
 
         if cfg.get("run_once"):
             logger.info("【站点等级看板】检测到「保存后立即运行一次」,后台刷新")
@@ -719,8 +733,8 @@ class SiteLevelBoard(_PluginBase):
                         self.__alert("**当前值**一律自己取(直读 mp 的 siteuserdata,不依赖外部);"
                                      "**等级规则**按「站点页 → 内置规则库 → 手动规则」依次兜底。"
                                      "内置规则库:%d 站(人工核对) + %d 站(PT-depiler,MIT,快照 %s)。"
-                                     % (len(BUILTIN_DOMAIN_MAP),
-                                        max(0, len(LEVEL_SPECS_BY_DOMAIN) - len(BUILTIN_DOMAIN_MAP)),
+                                     % (len(BUILTIN_DOMAINS),
+                                        max(0, len(LEVEL_SPECS_BY_DOMAIN) - len(BUILTIN_DOMAINS)),
                                         RULES_DATE),
                                      "info", 12),
                     ]),
@@ -876,6 +890,7 @@ class SiteLevelBoard(_PluginBase):
                          else "warn" if risks
                          else "ok" if has_ladder else "unknown"),
                 "risk_text": worst.get("text"),
+                "exp_metric": c.get("exp_metric"),
                 "source": c.get("source"), "updated": c.get("l1_updated"),
                 "evaluated": bool(c), "error": c.get("error"),
             })
@@ -887,6 +902,9 @@ class SiteLevelBoard(_PluginBase):
         return schemas.Response(success=True, data={
             "tracked": tracked, "candidates": candidates,
             "last_refresh": state.get("time"), "snapshot_date": RULES_DATE,
+            "rules_count": len(LEVEL_SPECS_BY_DOMAIN),
+            "builtin_count": len(BUILTIN_DOMAINS),
+            "plugin_version": self.plugin_version,
             # 别名表规模:让用户知道「等级名对不上」时插件到底做了多少努力
             "alias_groups": len(ALIAS_GROUPS), "alias_date": ALIAS_DATE})
 
@@ -981,6 +999,10 @@ class SiteLevelBoard(_PluginBase):
             from app.api.dependencies.plugin import get_plugin_config_command
             res = get_plugin_config_command().update(self.__class__.__name__, cfg)
             if getattr(res, "success", False):
+                with self._detail_lock:
+                    self._detail_cache.clear()
+                with self._live_lock:
+                    self._live_cache.clear()
                 return schemas.Response(success=True, message="配置已保存")
             return schemas.Response(success=False,
                                     message="保存失败:%s" % (getattr(res, "message", "") or "未知"))
@@ -1094,6 +1116,7 @@ class SiteLevelBoard(_PluginBase):
             #   is_top=True      → 有阶梯且当前已是最高档,这才是事实上的「已最高」
             "has_ladder": bool(ladder),
             "is_top": bool(ladder) and order_now is not None and next_level is None,
+            "next_has_alternative": bool((next_level or {}).get("has_alternative")),
             "eta_days": eta_days, "confidence": confidence,
             "manual_blocked": manual_blocked, "progress": progress,
             "reqs": reqs, "risks": risks,
@@ -1106,9 +1129,9 @@ class SiteLevelBoard(_PluginBase):
             # 该站有「经验值」这类站内成长指标时才给(目前只有 Rousi);没有门槛就不给目标,
             # 前端据此只展示「当前经验 + 日均」,不画进度条、不给 ETA。
             "exp_metric": self.__exp_metric(live, live_hist),
-            # 站点侧实时信息(馒头官方 API 给的:最后登录 / 封存 / 警告)—— 白名单,不外带凭据
+            # 站点侧实时信息(官方 API 给的:最后登录 / 封存 / 警告 / H&R)—— 白名单,不外带凭据
             "live_extras": {k: live[k] for k in
-                            ("parked", "warned", "leech_warn", "last_login", "joined")
+                            ("parked", "warned", "leech_warn", "hr_failed", "last_login", "joined")
                             if k in live},
         }
         return r
@@ -1121,7 +1144,7 @@ class SiteLevelBoard(_PluginBase):
         reqs = []
         for r in ((level or {}).get("requirements") or []):
             cur_val = live.get(r["key"], cur.get(r["key"]))
-            reqs.append(self.__eval_req(r, cur_val, cur, hist, spec, live_hist))
+            reqs.append(self.__eval_req(r, cur_val, cur, hist, spec, live_hist, live=live))
         return reqs
 
     def __keep_roadmap(self, ladder: List[Dict[str, Any]], order_now: Optional[int],
@@ -1162,7 +1185,8 @@ class SiteLevelBoard(_PluginBase):
     # ---- 单项条件评估 -----------------------------------------------------
     def __eval_req(self, r: Dict[str, Any], cur_val, cur_row: Dict[str, Any],
                    hist: List[Dict[str, Any]], spec: Dict[str, Any],
-                   live_hist: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+                   live_hist: Optional[List[Dict[str, Any]]] = None,
+                   live: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         key, target = r["key"], r["target"]
         unit = r.get("unit", "")
         kind = {"interval": "wait", "download": "manual"}.get(key, "auto")
@@ -1175,13 +1199,18 @@ class SiteLevelBoard(_PluginBase):
             if isinstance(cur_val, (int, float)):
                 weeks = float(cur_val)                 # 站点页直接给了注册周(如 PT时间)
             else:
-                join = cur_row.get("join_at")
+                join = cur_row.get("join_at") or (live or {}).get("joined")
                 if join:
-                    try:
-                        dt = datetime.strptime(str(join)[:19], "%Y-%m-%d %H:%M:%S")
-                        weeks = (datetime.now() - dt).total_seconds() / 86400 / 7
-                    except Exception:
-                        weeks = None
+                    raw_j = str(join).strip().replace("T", " ").rstrip("Z")
+                    dt = None
+                    for fmt, sl in (("%Y-%m-%d %H:%M:%S", 19), ("%Y-%m-%d", 10)):
+                        try:
+                            dt = datetime.strptime(raw_j[:sl], fmt)
+                            break
+                        except Exception:
+                            pass
+                    if dt is not None:
+                        weeks = max(0.0, (datetime.now() - dt).total_seconds() / 86400 / 7)
             out["current"] = round(weeks, 1) if weeks is not None else None
             if weeks is not None:
                 out["met"] = weeks >= float(target)
@@ -1307,6 +1336,9 @@ class SiteLevelBoard(_PluginBase):
             risks.append({"level": "danger", "text": "站点已对该账号发出警告(warned),请尽快处理"})
         if live.get("leech_warn"):
             risks.append({"level": "warn", "text": "有下载/吸血相关警告(leechWarn)"})
+        if isinstance(live.get("hr_failed"), (int, float)) and live["hr_failed"] > 0:
+            risks.append({"level": "danger",
+                          "text": f"存在 {int(live['hr_failed'])} 条未通过的 H&R 记录,请及时处理"})
         if live.get("parked"):
             risks.append({"level": "warn", "text": "账号处于封存(parked)状态,长期不登录仍会被清理"})
         # 注:站点条款原文不在这里堆(否则汇总区一节列 10 条),而是随站点卡单独展示
@@ -1356,26 +1388,22 @@ class SiteLevelBoard(_PluginBase):
         if self._use_site_page and self._prefer_source == "site_page":
             spec = self.__site_page_spec(site)
         if not spec:
-            spec = self.__rules_for(domain, sid)
+            spec = self.__rules_for(domain)
         if not spec:
             spec = manual or {"source": "l1_only", "ladder": [], "keep_rules": [], "ban_rules": []}
         spec.setdefault("snapshot_date", RULES_DATE)
         return spec
 
     @staticmethod
-    def __rules_for(domain: str, sid: int) -> Optional[Dict[str, Any]]:
-        """按域名后缀查规则库;查不到再按 sid 兜底(兼容老配置的站点 ID)。"""
+    def __rules_for(domain: str) -> Optional[Dict[str, Any]]:
+        """只按域名后缀查规则库 —— 绝不按本地站点 ID 兜底(换机器/重建站点库会张冠李戴)。"""
         for cand in _domain_candidates(domain):
             spec = LEVEL_SPECS_BY_DOMAIN.get(cand)
             if spec:
-                return dict(spec)
-        spec = LEVEL_SPECS.get(sid)
-        if spec:
-            spec = dict(spec)
-            # 站点页拿不到时,快照的来源要如实标注
-            if spec.get("source") == "site_page":
-                spec["source"] = "ptd_snapshot"
-            return spec
+                spec = dict(spec)
+                if spec.get("source") == "site_page":
+                    spec["source"] = "ptd_snapshot"
+                return spec
         return None
 
     def __site_page_spec(self, site: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -1400,7 +1428,7 @@ class SiteLevelBoard(_PluginBase):
             if "Power User" not in text or "40000" not in text:
                 return None
             logger.info("【站点等级看板】PTS 站点页解析成功,使用站点页规则")
-            spec = dict(LEVEL_SPECS[4])
+            spec = dict(BUILTIN_SPECS["ptskit.org"])
             spec["source"] = "site_page_verified"
             return spec
         except Exception as e:
@@ -1636,21 +1664,58 @@ class SiteLevelBoard(_PluginBase):
                 "site_url": site.get("url"), "domain": site.get("domain")}
 
     # =====================================================================
-    # L1 数据(直读 mp 自身库;siteuserdata 是每日快照历史)
+    # L1 数据(优先走 MP ORM 以兼容 SQLite/PostgreSQL,离线或老版回落只读 SQLite)
     # =====================================================================
     @staticmethod
-    def __conn():
-        con = sqlite3.connect("file:%s?mode=ro" % DB_PATH, uri=True)
+    def _resolve_db_path() -> str:
+        try:
+            from app.core.config import settings
+            cfg_dir = getattr(settings, "CONFIG_PATH", None)
+            if cfg_dir:
+                cand = os.path.join(str(cfg_dir), "user.db")
+                if os.path.isfile(cand):
+                    return cand
+        except Exception:
+            pass
+        return DB_PATH
+
+    @classmethod
+    def __conn(cls):
+        con = sqlite3.connect("file:%s?mode=ro" % cls._resolve_db_path(), uri=True)
         con.row_factory = sqlite3.Row
         return con
 
-    def __sites_all(self) -> List[Dict[str, Any]]:
+    @staticmethod
+    def __orm_models():
+        """尝试获取 MP v3 的 SQLAlchemy SessionFactory 与模型(兼容 SQLite 与 PostgreSQL)。"""
         try:
-            con = self.__conn()
-            rows = [dict(r) for r in con.execute(
-                "select id,name,domain,url,is_active,proxy,apikey from site order by id")]
-            con.close()
-            return rows
+            from app.db import SessionFactory
+            from app.db.models.site import Site
+            from app.db.models.siteuserdata import SiteUserData
+            return SessionFactory, Site, SiteUserData
+        except Exception:
+            return None, None, None
+
+    def __sites_all(self) -> List[Dict[str, Any]]:
+        sf, Site, _ = self.__orm_models()
+        if sf and Site:
+            try:
+                with sf() as db:
+                    rows = db.query(Site).order_by(Site.id.asc()).all()
+                    return [{
+                        "id": r.id, "name": r.name, "domain": r.domain, "url": r.url,
+                        "is_active": r.is_active, "proxy": r.proxy,
+                        "apikey": getattr(r, "apikey", None),
+                        "token": getattr(r, "token", None),
+                    } for r in rows]
+            except Exception as e:
+                logger.warn(f"【站点等级看板】ORM 读取站点列表失败,回退 SQLite:{e}")
+        try:
+            with contextlib.closing(self.__conn()) as con:
+                cols = {c[1] for c in con.execute("pragma table_info(site)")}
+                token_col = "token" if "token" in cols else "null as token"
+                return [dict(r) for r in con.execute(
+                    f"select id,name,domain,url,is_active,proxy,apikey,{token_col} from site order by id")]
         except Exception as e:
             logger.error(f"【站点等级看板】读取站点列表失败:{e}")
             return []
@@ -1661,29 +1726,74 @@ class SiteLevelBoard(_PluginBase):
         每一行都是 mp 在某天抓到的快照,故按 domain 取 id 最大(最新)的那行。
         取不到不报错 —— 只影响前端显示一个名字。
         """
+        sf, _, SiteUserData = self.__orm_models()
+        if sf and SiteUserData:
+            try:
+                with sf() as db:
+                    rows = (db.query(SiteUserData.domain, SiteUserData.username, SiteUserData.id)
+                            .filter(SiteUserData.username.isnot(None), SiteUserData.username != "")
+                            .order_by(SiteUserData.id.asc()).all())
+                    return {r[0]: r[1] for r in rows if r[0]}
+            except Exception as e:
+                logger.warn(f"【站点等级看板】ORM 读取站点账号名失败,回退 SQLite:{e}")
         try:
-            con = self.__conn()
-            rows = con.execute(
-                "select s.domain, s.username from siteuserdata s "
-                "where s.username is not null and s.username != '' "
-                "and s.id = (select max(s2.id) from siteuserdata s2 where s2.domain = s.domain)").fetchall()
-            con.close()
-            return {r["domain"]: r["username"] for r in rows}
+            with contextlib.closing(self.__conn()) as con:
+                rows = con.execute(
+                    "select s.domain, s.username from siteuserdata s "
+                    "where s.username is not null and s.username != '' "
+                    "and s.id = (select max(s2.id) from siteuserdata s2 where s2.domain = s.domain)").fetchall()
+                return {r["domain"]: r["username"] for r in rows}
         except Exception as e:
             logger.warn(f"【站点等级看板】读取站点账号名失败:{e}")
             return {}
 
     def __history(self, domain: str, limit: int = 14) -> List[Dict[str, Any]]:
+        sf, _, SiteUserData = self.__orm_models()
+        if sf and SiteUserData:
+            try:
+                with sf() as db:
+                    rows = (db.query(SiteUserData)
+                            .filter(SiteUserData.domain == domain)
+                            .order_by(SiteUserData.id.desc())
+                            .limit(limit).all())
+                    out = []
+                    for r in reversed(rows):
+                        out.append({c.name: getattr(r, c.name) for c in SiteUserData.__table__.columns})
+                    return out
+            except Exception as e:
+                logger.warn(f"【站点等级看板】ORM 读取站点历史失败({domain}),回退 SQLite:{e}")
         try:
-            con = self.__conn()
-            rows = [dict(r) for r in con.execute(
-                "select * from siteuserdata where domain=? order by id desc limit ?",
-                (domain, limit))]
-            con.close()
-            return list(reversed(rows))
+            with contextlib.closing(self.__conn()) as con:
+                rows = [dict(r) for r in con.execute(
+                    "select * from siteuserdata where domain=? order by id desc limit ?",
+                    (domain, limit))]
+                return list(reversed(rows))
         except Exception as e:
             logger.warn(f"【站点等级看板】读取站点数据失败({domain}):{e}")
             return []
+
+    def __site_http_meta(self, site_id: int) -> Optional[Dict[str, Any]]:
+        """取单站发起请求所需的凭据/代理/超时(兼容 ORM 与 SQLite)。"""
+        sf, Site, _ = self.__orm_models()
+        if sf and Site:
+            try:
+                with sf() as db:
+                    r = db.query(Site).filter(Site.id == int(site_id)).first()
+                    if r:
+                        return {
+                            "cookie": getattr(r, "cookie", None),
+                            "ua": getattr(r, "ua", None),
+                            "proxy": getattr(r, "proxy", None),
+                            "render": getattr(r, "render", None),
+                            "timeout": getattr(r, "timeout", None),
+                        }
+                    return None
+            except Exception:
+                pass
+        with contextlib.closing(self.__conn()) as con:
+            row = con.execute("select cookie,ua,proxy,render,timeout from site where id=?",
+                              (int(site_id),)).fetchone()
+            return dict(row) if row else None
 
     def __record_live(self, sid: int, live: Dict[str, Any]):
         """把站点页取到的当前值落盘成历史(供斜率/ETA 用 —— siteuserdata 没有这些字段)。
@@ -1866,8 +1976,12 @@ class SiteLevelBoard(_PluginBase):
         raw_seed = stats.get("seeding") if stats.get("seeding") not in (None, "") else user.get("seeding_count")
         if raw_seed not in (None, ""):
             out["seeding"] = int(raw_seed)
-        if str(detail.get("warned") or "").lower() in ("yes", "true", "1"):
+        warn_obj = detail.get("warning") if isinstance(detail.get("warning"), dict) else {}
+        if str(detail.get("warned") or "").lower() in ("yes", "true", "1") or bool(warn_obj.get("warned")):
             out["warned"] = True
+        hr_failed = detail.get("hr_failed") if detail.get("hr_failed") is not None else user.get("hr_failed")
+        if isinstance(hr_failed, (int, float)) and hr_failed > 0:
+            out["hr_failed"] = int(hr_failed)
         if user.get("added"):
             out["joined"] = str(user["added"])[:10]
         if user.get("last_login"):
@@ -2029,16 +2143,13 @@ class SiteLevelBoard(_PluginBase):
     def __http_request(self, site: Dict[str, Any], url: str, method: str = "GET",
                        json_body: Optional[Dict[str, Any]] = None,
                        extra_headers: Optional[Dict[str, str]] = None) -> str:
-        con = self.__conn()
-        row = con.execute("select cookie,ua,proxy,render,timeout from site where id=?",
-                          (int(site["id"]),)).fetchone()
-        con.close()
+        row = self.__site_http_meta(int(site["id"]))
         if not row:
             return ""
         headers = {"User-Agent": row["ua"] or "Mozilla/5.0"}
         if extra_headers:
             headers.update(extra_headers)
-        ck = dict(x.split("=", 1) for x in str(row["cookie"]).split("; ") if "=" in x)
+        ck = dict(x.split("=", 1) for x in str(row["cookie"] or "").split("; ") if "=" in x)
         # 带自定义头的调用 = 官方 API(靠 apikey 认证,域名也不同),不带站点 cookie
         if not ck and not extra_headers:
             return ""
@@ -2114,7 +2225,14 @@ class SiteLevelBoard(_PluginBase):
         target_ascii = _ascii_name(name).replace(" ", "")
         target_keys = _expand_groups(_name_keys(name))
         target_residual = _norm_name(_ORDINAL_RE.sub("", target)) or target
-        entries = [(lv, _expand_groups(_name_keys(lv.get("name")))) for lv in ladder]
+
+        def _lv_keys(lv: Dict[str, Any]) -> Set[str]:
+            ks = _name_keys(lv.get("name"))
+            for aka in (lv.get("name_aka") or []):
+                ks |= _name_keys(aka)
+            return _expand_groups(ks)
+
+        entries = [(lv, _lv_keys(lv)) for lv in ladder]
 
         def hit(lv: Dict[str, Any], how: str) -> Dict[str, Any]:
             return {"order": lv.get("order"),
@@ -2245,13 +2363,16 @@ class SiteLevelBoard(_PluginBase):
             if s.get("error"):
                 rows.append("%-10s %s" % (s.get("site_name", "?"), "评估失败:%s" % s["error"]))
                 continue
-            reqs = [r for r in (s.get("reqs") or []) if not r["met"]]
-            if reqs:
-                # 「最紧」= ETA 最大者;没有 ETA 的排后面
-                reqs.sort(key=lambda r: (r["eta_days"] is None, -(r["eta_days"] or 0)))
-                tight = "%s %s/%s" % (reqs[0]["label"], self.__fmt(reqs[0]["current"]), self.__fmt(reqs[0]["target"]))
+            tight_req = self.__tightest_req(s.get("reqs"))
+            if tight_req:
+                tight = "%s %s/%s" % (tight_req["label"], self.__fmt(tight_req["current"]),
+                                      self.__fmt(tight_req["target"]))
             else:
-                tight = "已全部达成" if s.get("next_level") else "—"
+                exp = s.get("exp_metric")
+                if exp and isinstance(exp.get("current"), (int, float)):
+                    tight = "经验 %s" % self.__fmt(exp["current"])
+                else:
+                    tight = "已全部达成" if s.get("next_level") else ("已最高" if s.get("is_top") else "—")
             eta = "未知"
             if s.get("manual_blocked"):
                 eta = "受人为条件限制"
@@ -2406,6 +2527,10 @@ class SiteLevelBoard(_PluginBase):
         for s in sites:
             sid = str(s.get("site_id"))
             old = prev_map.get(sid) or {}
+            next_entry = dict(old)
+            next_entry["level"] = s.get("level")
+            next_entry["order"] = s.get("level_order")
+
             # ① 等级变化
             if self._notify_level_change and s.get("level") and old.get("level") \
                     and old["level"] != s["level"]:
@@ -2415,25 +2540,25 @@ class SiteLevelBoard(_PluginBase):
                 else:
                     arrow = "🔁"
                 msgs.append("%s %s 等级变化:%s → %s" % (arrow, s.get("site_name"), old["level"], s["level"]))
-            # ② 风险(仅新增或升级)
+
+            # ② 风险(仅新增 danger 风险推送,避免每天重复轰炸同一条)
+            cur_dangers = sorted({r["text"] for r in (s.get("risks") or []) if r.get("level") == "danger"})
+            old_dangers = set(old.get("danger_risks") or [])
             if self._notify_risk:
-                for r in (s.get("risks") or []):
-                    if r["level"] == "danger":
-                        msgs.append("⛔ %s:%s" % (s.get("site_name"), r["text"]))
-            # ③ ETA 阈值
+                for text in cur_dangers:
+                    if text not in old_dangers:
+                        msgs.append("⛔ %s:%s" % (s.get("site_name"), text))
+            next_entry["danger_risks"] = cur_dangers
+
+            # ③ ETA 阈值(每天最多提醒一次,且不覆写已更新的 level/order)
             if self._notify_eta and s.get("eta_days") is not None and not s.get("manual_blocked"):
                 if s["eta_days"] <= self._eta_threshold_days:
-                    key = "eta_notified_at"
-                    last = old.get(key)
                     today = datetime.now().strftime("%Y-%m-%d")
-                    if last != today:
+                    if old.get("eta_notified_at") != today:
                         msgs.append("🎯 %s 预计 %.0f 天内可升到 %s" % (
                             s.get("site_name"), s["eta_days"], s.get("next_level") or "下一级"))
-                        now_map[sid] = {**old, key: today, "level": s.get("level"),
-                                        "order": s.get("level_order")}
-                        continue
-            now_map[sid] = {"level": s.get("level"), "order": s.get("level_order"),
-                            **(old if old.get("eta_notified_at") else {})}
+                        next_entry["eta_notified_at"] = today
+            now_map[sid] = next_entry
 
         self.save_data("notify_state", now_map)
         if msgs and not manual:
@@ -2442,10 +2567,15 @@ class SiteLevelBoard(_PluginBase):
             logger.info("【站点等级看板】手动刷新,不推送通知:%s" % msgs)
 
         if self._notify_daily and not manual and self._notify:
-            self.__notify_send("站点等级看板·每日汇总",
-                               self.__text_overview(sites) + "\n\n" +
-                               "\n".join("— %s —\n%s" % (s.get("site_name"), self.__text_detail(s))
-                                         for s in sites[:6]))
+            blocks = [self.__text_overview(sites)]
+            for s in sites:
+                seg = "— %s —\n%s" % (s.get("site_name"), self.__text_detail(s))
+                # 保护通知渠道(如 Telegram 4096 字符上限)不被超长报文拒收
+                if sum(len(b) for b in blocks) + len(seg) + 4 > 3800:
+                    blocks.append("…(其余站点请在 MoviePilot 站点等级看板页面查看)")
+                    break
+                blocks.append(seg)
+            self.__notify_send("站点等级看板·每日汇总", "\n\n".join(blocks))
 
     def __notify_send(self, title: str, text: str, force: bool = False):
         if not self._notify:

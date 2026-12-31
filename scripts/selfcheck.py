@@ -244,12 +244,16 @@ def main() -> int:
 
     print("[10] 别名表与规则库文件")
     check("level_aliases.json 已加载", len(mod.ALIAS_GROUPS) >= 10, f"groups={len(mod.ALIAS_GROUPS)}")
-    check("规则库 174 个域名", len(mod.LEVEL_SPECS_BY_DOMAIN) >= 170,
+    check("规则库 >= 280 个域名", len(mod.LEVEL_SPECS_BY_DOMAIN) >= 280,
           f"domains={len(mod.LEVEL_SPECS_BY_DOMAIN)}")
     check("规则库键不带 www.", not any(k.startswith("www.") for k in mod.LEVEL_SPECS_BY_DOMAIN))
-    # 内置 3 站是人工核对的快照,编号口径保持原样(PT时间 的 Peasant=0 是有意的降级档);
+    check("stageabove.top 已内置", "stageabove.top" in mod.LEVEL_SPECS_BY_DOMAIN)
+    # 确认绝不按本地站点 ID 兜底(陌生域名即使 sid=3/4/5 也必须返回 None)
+    rules_for = instance._SiteLevelBoard__rules_for
+    check("陌生域名不误命中内置规则(零 sid 兜底)", rules_for("unknown-private-site.example") is None)
+    # 内置人工核对站编号口径保持原样(PT时间 的 Peasant=0 是有意的降级档);
     # 从 depiler 导入的部分必须统一成 1..N,否则「还差几级」会整体差一档。
-    builtin = set(mod.BUILTIN_DOMAIN_MAP.values())
+    builtin = set(mod.BUILTIN_DOMAINS)
     external = {k: v for k, v in mod.LEVEL_SPECS_BY_DOMAIN.items() if k not in builtin}
     bad_order = [k for k, s in external.items()
                  if (s.get("ladder") or []) and s["ladder"][0].get("order") != 1]
@@ -258,6 +262,42 @@ def main() -> int:
               if (s.get("ladder") or [])
               and [lv.get("order") for lv in s["ladder"]] != list(range(1, len(s["ladder"]) + 1))]
     check("外部规则库档位连续无空洞", not strict, f"bad={strict[:3]}")
+    ext_keys = {r["key"] for s in external.values() for lv in (s.get("ladder") or []) for r in (lv.get("requirements") or [])}
+    check("外部规则库覆盖扩展条件(upload/seeding_bonus/bonus/seeding_size)",
+          {"upload", "seeding_bonus", "bonus", "seeding_size"}.issubset(ext_keys), f"keys={ext_keys}")
+
+    print("[11] name_aka 别名与通知去重/状态不覆写")
+    sa_ladder = mod.LEVEL_SPECS_BY_DOMAIN["stageabove.top"]["ladder"]
+    check("StageAbove 中文名「熟客」命中 Power User",
+          resolve(sa_ladder, "熟客", "stageabove.top")["order"] == 2)
+    check("StageAbove 「台柱」命中 Nexus Master",
+          resolve(sa_ladder, "台柱", "stageabove.top")["order"] == 9)
+    check("StageAbove 「Stage Master」命中 Nexus Master",
+          resolve(sa_ladder, "Stage Master", "stageabove.top")["order"] == 9)
+
+    sent: list[tuple[str, str]] = []
+    instance.init_plugin({"enabled": True, "notify": True, "notify_daily": False,
+                          "notify_level_change": True, "notify_risk": True,
+                          "notify_eta": True, "eta_threshold_days": 7})
+    instance.__dict__["_SiteLevelBoard__notify_send"] = lambda t, m, force=False: sent.append((t, m))
+    store.pop("notify_state", None)
+    sample = [{"site_id": 9, "site_name": "Demo", "level": "User", "level_order": 1,
+               "next_level": "Power User", "eta_days": 3.0, "manual_blocked": False,
+               "risks": [{"level": "danger", "text": "风险A"}]}]
+    instance._SiteLevelBoard__notify_changes(sample, manual=False)
+    check("首次推送包含风险与 ETA", len(sent) == 1 and "风险A" in sent[0][1] and "预计 3 天" in sent[0][1])
+    sent.clear()
+    # 同一天再跑:风险已报过且 ETA 同日已报 → 不重复推送
+    instance._SiteLevelBoard__notify_changes(sample, manual=False)
+    check("同条危险风险与同日 ETA 不重复轰炸", len(sent) == 0, f"sent={sent}")
+    # 升级后:必须更新 level/order 且不被旧 eta_notified_at 覆写
+    sample_up = [{**sample[0], "level": "Power User", "level_order": 2, "eta_days": 15.0}]
+    instance._SiteLevelBoard__notify_changes(sample_up, manual=False)
+    check("升级通知正常且 notify_state 正确更新新等级",
+          len(sent) == 1 and "⬆️" in sent[0][1] and store["notify_state"]["9"]["level"] == "Power User")
+    sent.clear()
+    instance._SiteLevelBoard__notify_changes(sample_up, manual=False)
+    check("升级后不再反复误报升级", len(sent) == 0, f"sent={sent}")
 
     print()
     if FAILED:

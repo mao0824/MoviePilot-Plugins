@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "date": "2026-11-23",
+    "date": "2026-12-31",
     "note": "等级名等价表。同一档在不同站点/语言/主题下写法不同,这里只收「高置信度等价」:错映射会算错 ETA,比不映射更糟。",
     "sources": [
       "PT-depiler 站点定义里的括号别名(如 凡人(Power User)),按站点自动派生,不写死在这张表里",
@@ -48,7 +48,7 @@
     },
     {
       "canonical": "Nexus Master",
-      "names": ["骨灰级用户", "骨灰用户", "Nexus 大师", "NM", "Master"]
+      "names": ["骨灰级用户", "骨灰用户", "Nexus 大师", "Stage Master", "NM", "Master"]
     },
     {
       "canonical": "VIP",

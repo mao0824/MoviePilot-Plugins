@@ -35,7 +35,7 @@ const snack = ref({ show: false, text: '', color: 'success' })
 
 const tracked = ref([])
 const candidates = ref([])
-const meta = ref({ last_refresh: null, snapshot_date: null })
+const meta = ref({ last_refresh: null, snapshot_date: null, rules_count: 0 })
 const selectedId = ref(0)
 const detail = ref(null)
 const detailLoading = ref(false)
@@ -162,7 +162,11 @@ async function loadSites(keepSelection = true, withDetail = true) {
     const data = await req('get', '/sites')
     tracked.value = data.tracked || []
     candidates.value = data.candidates || []
-    meta.value = { last_refresh: data.last_refresh, snapshot_date: data.snapshot_date }
+    meta.value = {
+      last_refresh: data.last_refresh,
+      snapshot_date: data.snapshot_date,
+      rules_count: data.rules_count || 0,
+    }
     const exists = tracked.value.some(item => item.id === selectedId.value)
     if (!keepSelection || !exists) {
       selectedId.value = tracked.value.length ? tracked.value[0].id : 0
@@ -553,7 +557,7 @@ const tightest = computed(() => {
   return scored.reduce((a, b) => (b.v < a.v ? b : a)).r
 })
 
-/** 站点侧实时信息(目前来自馒头官方 API):最后登录 / 封存 / 警告。 */
+/** 站点侧实时信息(官方 API 给的:最后登录 / 封存 / 警告 / H&R)。 */
 const liveExtraText = computed(() => {
   const x = detail.value?.live_extras || {}
   const parts = []
@@ -562,6 +566,7 @@ const liveExtraText = computed(() => {
   if ('parked' in x) parts.push(x.parked ? '已封存' : '未封存')
   if (x.warned) parts.push('⚠️ 有警告')
   if (x.leech_warn) parts.push('⚠️ 有下载警告')
+  if (x.hr_failed) parts.push(`⚠️ 未通过 H&R: ${x.hr_failed}`)
   return parts.join(' · ')
 })
 
@@ -671,6 +676,14 @@ function etaText(site) {
   return site.has_ladder ? '无法估算' : '未知(站点未公开门槛)'
 }
 
+/** ETA 胶囊颜色:只有算得出 ETA 或已到顶才给绿色,未知/无法估算用中性灰避免误导。 */
+function etaColor(site) {
+  if (!site) return 'default'
+  if (site.manual_blocked) return 'warning'
+  if (site.is_top || (site.eta_days !== null && site.eta_days !== undefined)) return 'success'
+  return 'default'
+}
+
 /**
  * 进度条右侧那句「卡点」:百分比只说明差多少,说清「最紧的是哪一项、当前/目标」才知道该往哪使劲。
  * 口径与后端 __progress 一致(复用已有的 tightest 计算属性)。
@@ -769,7 +782,7 @@ onUnmounted(() => {
       <VCol>
         <div class="text-h6">站点等级看板</div>
         <div class="text-caption text-medium-emphasis">
-          上次刷新:{{ meta.last_refresh || '从未' }} · 等级规则库:{{ meta.snapshot_date || '-' }}
+          上次刷新:{{ meta.last_refresh || '从未' }} · 等级规则库:{{ meta.rules_count ? `${meta.rules_count} 域名 · ` : '' }}{{ meta.snapshot_date || '-' }}
           · 看板站点 {{ tracked.length }} 个
         </div>
       </VCol>
@@ -851,6 +864,9 @@ onUnmounted(() => {
                   <span v-if="s.error" class="text-error">{{ s.error }}</span>
                   <span v-else-if="!s.evaluated" class="text-medium-emphasis">未评估(刷新一次即可)</span>
                   <span v-else-if="s.blockerText">{{ s.blockerText }}</span>
+                  <span v-else-if="s.exp_metric" class="text-medium-emphasis">
+                    经验 {{ fmtNum(s.exp_metric.current) }}<template v-if="s.exp_metric.per_day !== null"> (日均 +{{ s.exp_metric.per_day }})</template>
+                  </span>
                   <span v-else-if="s.is_top" class="text-medium-emphasis">已最高等级</span>
                   <span v-else-if="!s.has_ladder" class="text-medium-emphasis">站点未公开门槛</span>
                   <span v-else class="text-success">全部达成</span>
@@ -964,7 +980,7 @@ onUnmounted(() => {
               <VChip color="primary" variant="tonal" size="small">{{ detail?.level || '?' }}</VChip>
               <VIcon icon="mdi-arrow-right" size="16" class="text-medium-emphasis" />
               <VChip variant="outlined" size="small">{{ nextText(detail) }}</VChip>
-              <VChip v-if="detail" :color="detail.manual_blocked ? 'warning' : 'success'" variant="tonal"
+              <VChip v-if="detail" :color="etaColor(detail)" variant="tonal"
                      size="small">
                 {{ etaText(detail) }}
               </VChip>
@@ -1088,6 +1104,9 @@ onUnmounted(() => {
                 </tr>
               </tbody>
             </VTable>
+            <div v-if="detail.next_has_alternative" class="px-4 py-2 text-caption text-medium-emphasis">
+              提示:该档位在站点规则中存在多种达成路径(或条件),此处仅展示主路径条件。
+            </div>
           </VCard>
           <!-- 没有 reqs 有三种原因,分开说清楚;合成一句会把「到顶了」说成「没规则」 -->
           <VAlert v-else-if="detail && !skeleton && detail.is_top" type="success" variant="tonal"
@@ -1219,7 +1238,7 @@ onUnmounted(() => {
               </thead>
               <tbody>
                 <tr v-for="lv in detail.ladder" :key="lv.order"
-                    :class="{ 'bg-primary': lv.order === detail.level_order, 'font-weight-bold': lv.order === detail.next_order }">
+                    :class="{ 'slb-lv-current': lv.order === detail.level_order, 'font-weight-bold': lv.order === detail.next_order }">
                   <td>
                     <span class="mr-1">{{ lv.order }}</span>{{ lv.name }}
                     <span v-if="lv.is_permanent">🏅</span>
@@ -1236,6 +1255,9 @@ onUnmounted(() => {
                 </tr>
               </tbody>
             </VTable>
+            <div v-if="detail.next_has_alternative" class="px-4 py-2 text-caption text-medium-emphasis">
+              提示:该档位在站点规则中存在多种达成路径(或条件),此处仅展示主路径条件。
+            </div>
           </VCard>
           <VAlert v-else-if="!skeleton" type="info" variant="tonal" density="compact">
             该站没有可解析的等级阶梯 —— 站点未公开等级规则,可在插件配置里用「手动规则」补。
@@ -1404,8 +1426,7 @@ onUnmounted(() => {
 
 <style scoped>
 /* 只做微调;主题色/间距一律沿用宿主 Vuetify 主题 */
-.bg-primary tr td,
-tr.bg-primary td {
+tr.slb-lv-current td {
   background: rgba(var(--v-theme-primary), 0.12);
 }
 

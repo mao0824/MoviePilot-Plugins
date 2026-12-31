@@ -3,4 +3,5 @@ __pycache__/
 *.pyc
 .DS_Store
 ._*
+package-lock.json
 *.zip

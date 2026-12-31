@@ -36,6 +36,7 @@ function fmtEta(days) {
 const CONFIDENCE_LABEL = { high: '高', mid: '中', low: '低', none: '不足' };
 
 const SOURCE_LABEL = {
+  site_page: '站点页',
   site_page_verified: '站点页(已校验)',
   site_page_diff: '站点页(与快照不一致)',
   ptd_snapshot: '内置快照',

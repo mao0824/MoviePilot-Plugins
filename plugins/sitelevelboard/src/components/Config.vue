@@ -18,9 +18,11 @@ const emit = defineEmits(['action', 'close'])
 const REL_BASE = 'plugin/SiteLevelBoard'
 const ABS_BASE = `/api/v1/${REL_BASE}`
 const saving = ref(false)
+const testing = ref(false)
 const loading = ref(true)
 const message = ref('')
 const messageType = ref('success')
+const rulesMeta = ref({ rules_count: 0, builtin_count: 0, snapshot_date: '', alias_groups: 0 })
 
 const form = ref({
   enabled: false,
@@ -63,8 +65,19 @@ async function req(method, path, body) {
 
 onMounted(async () => {
   try {
-    const cfg = (await req('get', '/config')) || {}
-    form.value = { ...form.value, ...cfg }
+    const [cfg, sitesMeta] = await Promise.all([
+      req('get', '/config'),
+      req('get', '/sites').catch(() => null),
+    ])
+    form.value = { ...form.value, ...(cfg || {}) }
+    if (sitesMeta) {
+      rulesMeta.value = {
+        rules_count: sitesMeta.rules_count || 0,
+        builtin_count: sitesMeta.builtin_count || 0,
+        snapshot_date: sitesMeta.snapshot_date || '',
+        alias_groups: sitesMeta.alias_groups || 0,
+      }
+    }
   } catch (e) {
     message.value = describeError(e)
     messageType.value = 'error'
@@ -74,12 +87,30 @@ onMounted(async () => {
 })
 
 async function save() {
+  const cronParts = String(form.value.cron || '').trim().split(/\s+/).filter(Boolean)
+  if (cronParts.length !== 5) {
+    message.value = '刷新周期(cron)必须为 5 段格式,例如 45 8 * * *'
+    messageType.value = 'warning'
+    return
+  }
+  const timeout = Number(form.value.timeout)
+  if (!Number.isFinite(timeout) || timeout < 5 || timeout > 120) {
+    message.value = '请求超时(秒)需在 5 ~ 120 之间'
+    messageType.value = 'warning'
+    return
+  }
+  const etaDays = Number(form.value.eta_threshold_days)
+  if (!Number.isFinite(etaDays) || etaDays < 1 || etaDays > 365) {
+    message.value = 'ETA 阈值(天)需在 1 ~ 365 之间'
+    messageType.value = 'warning'
+    return
+  }
   saving.value = true
   message.value = ''
   try {
-    const payload = { ...form.value, run_once: form.value.run_once }
+    const payload = { ...form.value, timeout: Math.round(timeout), eta_threshold_days: Math.round(etaDays) }
     const res = await req('post', '/config/save', payload)
-    message.value = res?.message || '配置已保存'
+    message.value = res?.message || '配置已保存(已自动刷新缓存)'
     messageType.value = 'success'
     emit('action')
   } catch (e) {
@@ -87,6 +118,21 @@ async function save() {
     messageType.value = 'error'
   } finally {
     saving.value = false
+  }
+}
+
+async function testNotify() {
+  testing.value = true
+  message.value = ''
+  try {
+    const res = await req('post', '/test_notify', {})
+    message.value = res?.message || '测试通知已发送'
+    messageType.value = 'info'
+  } catch (e) {
+    message.value = describeError(e)
+    messageType.value = 'error'
+  } finally {
+    testing.value = false
   }
 }
 </script>
@@ -169,6 +215,9 @@ async function save() {
                         variant="outlined" hide-details />
           </VCol>
         </VRow>
+        <div v-if="rulesMeta.rules_count" class="text-caption text-medium-emphasis mt-2">
+          内置等级规则库:共 <b>{{ rulesMeta.rules_count }}</b> 个域名({{ rulesMeta.builtin_count }} 个核对快照 + {{ Math.max(0, rulesMeta.rules_count - rulesMeta.builtin_count) }} 个 PT-depiler 规则 · 快照 {{ rulesMeta.snapshot_date || '-' }}) · 等级名别名 {{ rulesMeta.alias_groups }} 组。
+        </div>
       </VCardText>
     </VCard>
 
@@ -193,12 +242,15 @@ async function save() {
       </VCardText>
     </VCard>
 
-    <div class="d-flex align-center">
+    <div class="d-flex align-center flex-wrap ga-2">
       <VBtn color="primary" variant="flat" prepend-icon="mdi-content-save" :loading="saving" @click="save">
         保存配置
       </VBtn>
+      <VBtn variant="tonal" prepend-icon="mdi-bell-check-outline" :loading="testing" @click="testNotify">
+        测试通知
+      </VBtn>
       <VSpacer />
-      <span class="text-caption text-medium-emphasis">保存会重新初始化插件并刷新调度(等效插件列表里点保存)</span>
+      <span class="text-caption text-medium-emphasis">保存会重新初始化插件并刷新调度与缓存</span>
     </div>
   </VContainer>
 </template>
