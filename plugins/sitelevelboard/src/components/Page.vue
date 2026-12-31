@@ -35,10 +35,18 @@ const snack = ref({ show: false, text: '', color: 'success' })
 
 const tracked = ref([])
 const candidates = ref([])
-const meta = ref({ last_refresh: null, snapshot_date: null, rules_count: 0 })
+const meta = ref({
+  last_refresh: null,
+  snapshot_date: null,
+  rules_count: 0,
+  refreshing: false,
+  refresh_progress: { done: 0, total: 0 },
+})
 const selectedId = ref(0)
 const detail = ref(null)
 const detailLoading = ref(false)
+const pollTimer = ref(null)
+const pollDeadline = ref(0)
 
 /**
  * 右侧详情分三个页签:等级概览 / 等级阶梯 / 流量趋势(与「站点刷流」同样的切法)。
@@ -56,6 +64,8 @@ const activeTab = ref('overview')
  */
 const viewMode = ref('detail')
 const compareSort = ref('list')
+const compareFilter = ref('all')
+const compareSearch = ref('')
 
 /** 站点详情客户端缓存:切回刚看过的站立刻出内容(后端 TTL 180s,这里 120s 更保守)。 */
 const detailCache = new Map()
@@ -90,6 +100,19 @@ const current = computed(() => tracked.value.find(item => item.id === selectedId
  * 所以空态一律要再过一道 !skeleton:骨架阶段宁可什么都不说,等真数据回来再说。
  */
 const skeleton = computed(() => !detail.value || detail.value.detail_pending === true)
+
+/** 首次安装且从未跑过评估 → 顶部展示开箱引导条。 */
+const needsFirstEval = computed(
+  () => !loading.value && tracked.value.length > 0 && !meta.value.last_refresh
+    && tracked.value.every(s => !s.evaluated),
+)
+
+/** 刷新按钮文案:后台并发刷新时实时展示 (已完成/总数)。 */
+const refreshBtnText = computed(() => {
+  if (!meta.value.refreshing) return '刷新全部'
+  const p = meta.value.refresh_progress || {}
+  return p.total > 0 ? `刷新中 (${p.done || 0}/${p.total})` : '刷新中…'
+})
 
 function toast(text, color = 'success') {
   snack.value = { show: true, text, color }
@@ -166,6 +189,11 @@ async function loadSites(keepSelection = true, withDetail = true) {
       last_refresh: data.last_refresh,
       snapshot_date: data.snapshot_date,
       rules_count: data.rules_count || 0,
+      refreshing: !!data.refreshing,
+      refresh_progress: data.refresh_progress || { done: 0, total: 0 },
+    }
+    if (meta.value.refreshing && !pollTimer.value) {
+      startRefreshPoll(false)
     }
     const exists = tracked.value.some(item => item.id === selectedId.value)
     if (!keepSelection || !exists) {
@@ -281,15 +309,60 @@ function later(fn, ms) {
   return id
 }
 
+function stopRefreshPoll() {
+  if (pollTimer.value) {
+    clearTimeout(pollTimer.value)
+    pollTimer.value = null
+  }
+}
+
+/**
+ * 轮询后端刷新进度:每 2 秒查一次 /sites 的 refreshing 标志,
+ * 一旦后台完成立刻清除缓存并拉最新列表与详情,不再靠 12s/40s 盲等。
+ */
+function startRefreshPoll(notifyDone = true) {
+  stopRefreshPoll()
+  pollDeadline.value = Date.now() + 90000
+  const tick = async () => {
+    try {
+      const data = await req('get', '/sites')
+      meta.value = {
+        ...meta.value,
+        last_refresh: data.last_refresh,
+        snapshot_date: data.snapshot_date,
+        rules_count: data.rules_count || meta.value.rules_count,
+        refreshing: !!data.refreshing,
+        refresh_progress: data.refresh_progress || { done: 0, total: 0 },
+      }
+      if (!data.refreshing || Date.now() >= pollDeadline.value) {
+        stopRefreshPoll()
+        clearCache()
+        tracked.value = data.tracked || []
+        candidates.value = data.candidates || []
+        if (selectedId.value) loadDetail(selectedId.value)
+        if (notifyDone && !data.refreshing) toast('全量刷新完成', 'success')
+        return
+      }
+      pollTimer.value = setTimeout(tick, 2000)
+    } catch {
+      stopRefreshPoll()
+    }
+  }
+  pollTimer.value = setTimeout(tick, 2000)
+}
+
 async function refreshAll() {
   busy.value = true
   try {
     await req('post', '/refresh', {})
     clearCache()   // 全量刷新后旧详情一律作废,免得切站看到刷新前的数字
-    toast('已开始全量刷新,稍后自动更新列表', 'info')
-    // 后台刷新约 10~60 秒;这里做一次延迟重取 + 允许手动再点
-    later(() => loadSites(true), 12000)
-    later(() => loadSites(true), 40000)
+    meta.value = {
+      ...meta.value,
+      refreshing: true,
+      refresh_progress: { done: 0, total: tracked.value.length },
+    }
+    toast('已开始并行刷新全部站点…', 'info')
+    startRefreshPoll(true)
   } catch (e) {
     toast(describeError(e), 'error')
   } finally {
@@ -727,23 +800,59 @@ function blockerText(b) {
   return current === null ? b.label : `${b.label} ${current}/${target}`
 }
 
+/** 不可读条件(如 85 个外部站要求做种积分,但 MP siteuserdata 不含该列)的人话说明。 */
+function unreadableLabel(r) {
+  if (r?.key === 'seeding_bonus') return 'MP 快照不含'
+  return '暂不可读'
+}
+
+function unreadableTip(r) {
+  if (r?.key === 'seeding_bonus') return 'MoviePilot 的站点每日快照暂不含做种积分,请以站点页为准'
+  return '当前数据源未提供该项实时数值'
+}
+
+/** 对比表「保号」列:一格看懂永久 / 可封存 / 还差几级。 */
+function keepShort(k) {
+  if (!k) return { text: '—', color: 'default' }
+  if (k.permanent_now) return { text: '🏅 永久', color: 'primary' }
+  if (k.parkable_now) return { text: '🔒 可封存', color: 'success' }
+  if (k.levels_to_parkable !== null && k.levels_to_parkable !== undefined) {
+    return { text: `差 ${k.levels_to_parkable} 级可封`, color: 'default' }
+  }
+  if (k.levels_to_permanent !== null && k.levels_to_permanent !== undefined) {
+    return { text: `差 ${k.levels_to_permanent} 级永久`, color: 'default' }
+  }
+  return { text: '—', color: 'default' }
+}
+
 /**
  * 对比行:直接用 /sites 的摘要(不额外请求)。
- * 排序不是装饰 —— 站点一多,「按风险/按进度」能让人第一眼看到该先处理哪个。
+ * 支持搜索 + 风险/待推动筛选 + 按列表/风险/进度排序,绑 20+ 站也能一眼定位。
  */
 const compareRows = computed(() => {
-  const rows = tracked.value.map(s => {
-    const pct = (s.progress === null || s.progress === undefined)
-      ? null : Math.round(s.progress * 100)
-    return {
-      ...s,
-      pct,
-      bar: pct === null ? 0 : pct,     // 模板里不做 ?? 运算,进度条单独给个 0 兜底值
-      eta: etaShort(s),
-      blockerText: blockerText(s.blocker),
-      riskLabel: RISK_LABEL[s.risk] || RISK_LABEL.ok,
-    }
-  })
+  const kw = compareSearch.value.trim().toLowerCase()
+  const rows = tracked.value
+    .filter(s => {
+      if (compareFilter.value === 'risk' && s.risk !== 'danger' && s.risk !== 'warn') return false
+      if (compareFilter.value === 'manual' && !s.manual_blocked) return false
+      if (kw && !`${s.name || ''} ${s.domain || ''} ${s.level || ''}`.toLowerCase().includes(kw)) return false
+      return true
+    })
+    .map(s => {
+      const pct = (s.progress === null || s.progress === undefined)
+        ? null : Math.round(s.progress * 100)
+      const ks = keepShort(s.keep)
+      return {
+        ...s,
+        pct,
+        bar: pct === null ? 0 : pct,     // 模板里不做 ?? 运算,进度条单独给个 0 兜底值
+        eta: etaShort(s),
+        blockerText: blockerText(s.blocker),
+        riskLabel: RISK_LABEL[s.risk] || RISK_LABEL.ok,
+        keepText: ks.text,
+        keepColor: ks.color,
+      }
+    })
   const byPct = (a, b) => (a.pct === null ? 101 : a.pct) - (b.pct === null ? 101 : b.pct)
   if (compareSort.value === 'risk') {
     return rows.slice().sort(
@@ -767,7 +876,8 @@ const riskCounts = computed(() => {
 onMounted(() => loadSites(true))
 
 onUnmounted(() => {
-  // 组件卸载 = 用户已经离开看板,挂着的「过会儿再看一眼」全部作废
+  // 组件卸载 = 用户已经离开看板,挂着的定时器与轮询全部作废
+  stopRefreshPoll()
   while (pendingTimers.length) clearTimeout(pendingTimers.pop())
 })
 </script>
@@ -795,11 +905,23 @@ onUnmounted(() => {
               :loading="reportLoading" @click="loadReport">
           复制汇总
         </VBtn>
-        <VBtn size="small" variant="tonal" prepend-icon="mdi-refresh" :loading="busy" @click="refreshAll">
-          刷新全部
+        <VBtn size="small" variant="tonal" prepend-icon="mdi-refresh"
+              :loading="busy || meta.refreshing" @click="refreshAll">
+          {{ refreshBtnText }}
         </VBtn>
       </VCol>
     </VRow>
+
+    <VAlert v-if="needsFirstEval && !meta.refreshing" type="info" variant="tonal" density="compact"
+            class="mb-3">
+      <div class="d-flex align-center flex-wrap ga-2">
+        <span>欢迎使用站点等级看板：已检测到 {{ tracked.length }} 个绑定站点，尚未执行首次评估。</span>
+        <VSpacer />
+        <VBtn size="small" color="primary" variant="flat" prepend-icon="mdi-play" @click="refreshAll">
+          立即首次评估
+        </VBtn>
+      </div>
+    </VAlert>
 
     <VAlert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" closable @click:close="error = ''">
       {{ error }}
@@ -819,6 +941,14 @@ onUnmounted(() => {
               {{ riskCounts.warn }} 个留意
             </VChip>
             <VSpacer />
+            <VTextField v-if="tracked.length > 4" v-model="compareSearch" density="compact" variant="outlined"
+                        hide-details clearable prepend-inner-icon="mdi-magnify" placeholder="筛选站点…"
+                        style="max-width:170px" />
+            <VBtnToggle v-model="compareFilter" density="compact" variant="outlined" divided mandatory>
+              <VBtn value="all" size="small">全部</VBtn>
+              <VBtn value="risk" size="small">有风险</VBtn>
+              <VBtn value="manual" size="small">需推动</VBtn>
+            </VBtnToggle>
             <VBtnToggle v-model="compareSort" density="compact" variant="outlined" divided mandatory>
               <VBtn value="list" size="small">列表顺序</VBtn>
               <VBtn value="risk" size="small">按风险</VBtn>
@@ -826,15 +956,17 @@ onUnmounted(() => {
             </VBtnToggle>
           </VCardTitle>
           <VDivider />
-          <VTable v-if="compareRows.length" density="compact" class="slb-compare">
+          <div v-if="compareRows.length" class="slb-table-wrap">
+          <VTable density="compact" class="slb-compare">
             <thead>
               <tr>
                 <th style="min-width:110px">站点</th>
                 <th style="width:130px">等级 → 下一级</th>
-                <th style="width:150px">晋级进度</th>
-                <th style="width:130px">预计</th>
+                <th style="width:140px">晋级进度</th>
+                <th style="width:125px">预计</th>
+                <th style="width:98px">保号</th>
                 <th>卡点(最紧的一项)</th>
-                <th style="width:82px">风险</th>
+                <th style="width:74px">风险</th>
               </tr>
             </thead>
             <tbody>
@@ -852,14 +984,20 @@ onUnmounted(() => {
                 <td>
                   <div class="d-flex align-center ga-2">
                     <VProgressLinear :model-value="s.bar" height="6" rounded color="primary"
-                                     class="flex-grow-1" style="min-width:56px" />
+                                     class="flex-grow-1" style="min-width:52px" />
                     <span class="text-caption flex-shrink-0" style="min-width:34px;text-align:right">
-                      {{ s.pct === null ? '-' : s.pct + '%' }}
+                      {{ s.pct === null ? (s.has_unreadable_req ? '待核' : '-') : s.pct + '%' }}
                     </span>
                   </div>
                 </td>
                 <td class="text-caption text-no-wrap"
                     :class="s.manual_blocked ? 'text-warning' : ''">{{ s.eta }}</td>
+                <td class="text-caption text-no-wrap">
+                  <VChip v-if="s.keepText !== '—'" size="x-small" :color="s.keepColor" variant="tonal">
+                    {{ s.keepText }}
+                  </VChip>
+                  <span v-else class="text-medium-emphasis">—</span>
+                </td>
                 <td class="text-caption">
                   <span v-if="s.error" class="text-error">{{ s.error }}</span>
                   <span v-else-if="!s.evaluated" class="text-medium-emphasis">未评估(刷新一次即可)</span>
@@ -880,9 +1018,13 @@ onUnmounted(() => {
               </tr>
             </tbody>
           </VTable>
+          </div>
           <div v-else-if="loading" class="pa-4 d-flex align-center ga-2">
             <VProgressLinear indeterminate color="primary" style="max-width:80px" />
             <span class="text-caption text-medium-emphasis">正在读取站点列表…</span>
+          </div>
+          <div v-else-if="tracked.length" class="pa-4 text-caption text-medium-emphasis">
+            当前筛选条件下没有匹配的站点。
           </div>
           <div v-else class="pa-4 text-caption text-medium-emphasis">
             看板里还没有站点。切回「单站」点左下角「新增站点」挑几个进来。
@@ -1093,7 +1235,12 @@ onUnmounted(() => {
                   </td>
                   <td>{{ r.label }}</td>
                   <td>{{ fmtTarget(r.key, r.target) }}{{ r.unit }}</td>
-                  <td>{{ r.current === null ? '取不到' : fmtNum(r.current) + r.unit }}</td>
+                  <td>
+                    <span v-if="r.current === null" class="text-medium-emphasis" :title="unreadableTip(r)">
+                      {{ unreadableLabel(r) }}
+                    </span>
+                    <span v-else>{{ fmtNum(r.current) }}{{ r.unit }}</span>
+                  </td>
                   <td>
                     <span v-if="r.met">已达成</span>
                     <span v-else-if="r.eta_days !== null && r.eta_days !== undefined">
@@ -1106,6 +1253,9 @@ onUnmounted(() => {
             </VTable>
             <div v-if="detail.next_has_alternative" class="px-4 py-2 text-caption text-medium-emphasis">
               提示:该档位在站点规则中存在多种达成路径(或条件),此处仅展示主路径条件。
+            </div>
+            <div v-if="detail.has_unreadable_req" class="px-4 py-2 text-caption text-medium-emphasis">
+              注:标注「MP 快照不含 / 暂不可读」的指标不在 MoviePilot 每日站点快照中,请以站点实际页面为准;看板不会因此虚报 100%。
             </div>
           </VCard>
           <!-- 没有 reqs 有三种原因,分开说清楚;合成一句会把「到顶了」说成「没规则」 -->
@@ -1129,6 +1279,10 @@ onUnmounted(() => {
                   type="warning" variant="tonal" density="compact" class="mb-3">
             等级名「{{ detail.level }}」在别名表里同时对上多个档位,插件不替你猜 ——
             请在插件配置的「等级名别名」里写明它对应哪一档,再刷新本站。
+          </VAlert>
+          <VAlert v-else-if="detail && !skeleton && detail.level_order !== null"
+                  type="info" variant="tonal" density="compact" class="mb-3">
+            当前等级「{{ detail.level }}」已匹配,下一档「{{ detail.next_level || '下一级' }}」未设定自动晋级条件(常见于恢复默认档或需人工申请的特殊档)。
           </VAlert>
           <VAlert v-else-if="detail && !skeleton" type="warning" variant="tonal"
                   density="compact" class="mb-3">
@@ -1257,6 +1411,9 @@ onUnmounted(() => {
             </VTable>
             <div v-if="detail.next_has_alternative" class="px-4 py-2 text-caption text-medium-emphasis">
               提示:该档位在站点规则中存在多种达成路径(或条件),此处仅展示主路径条件。
+            </div>
+            <div v-if="detail.has_unreadable_req" class="px-4 py-2 text-caption text-medium-emphasis">
+              注:标注「MP 快照不含 / 暂不可读」的指标不在 MoviePilot 每日站点快照中,请以站点实际页面为准;看板不会因此虚报 100%。
             </div>
           </VCard>
           <VAlert v-else-if="!skeleton" type="info" variant="tonal" density="compact">
@@ -1465,7 +1622,10 @@ tr.slb-lv-current td {
   pointer-events: none;
 }
 
-/* 全站对比表:整行可点 —— 悬停给底色,别让人猜「这里能不能点」 */
+/* 全站对比表:整行可点 —— 悬停给底色,窄屏允许横向滚动不撑破 */
+.slb-table-wrap {
+  overflow-x: auto;
+}
 .slb-compare tbody tr {
   cursor: pointer;
 }

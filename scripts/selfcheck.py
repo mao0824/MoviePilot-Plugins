@@ -299,6 +299,30 @@ def main() -> int:
     instance._SiteLevelBoard__notify_changes(sample_up, manual=False)
     check("升级后不再反复误报升级", len(sent) == 0, f"sent={sent}")
 
+    print("[12] 边界精度:不可读指标不虚报 100% + 历史同日去重")
+    progress_fn = instance._SiteLevelBoard__progress
+    check("可读条件全达标但存在不可读未达标项 → None(不虚报 100%)",
+          progress_fn([
+              {"key": "ratio", "target": 2.0, "current": 5.0, "met": True},
+              {"key": "seeding_bonus", "target": 40000, "current": None, "met": False},
+          ]) is None)
+    check("存在未达标可读项时正常返回较低进度",
+          progress_fn([
+              {"key": "download", "target": 100, "current": 50, "met": False},
+              {"key": "seeding_bonus", "target": 40000, "current": None, "met": False},
+          ]) == 0.5)
+    dedup = instance._SiteLevelBoard__dedup_history_by_day
+    d_rows = dedup([
+        {"updated_day": "2026-12-30", "upload": 1},
+        {"updated_day": "2026-12-30", "upload": 2},
+        {"updated_day": "2026-12-31", "upload": 3},
+    ], 14)
+    check("同日多条历史去重并保留最新值",
+          len(d_rows) == 2 and d_rows[0]["upload"] == 2 and d_rows[1]["upload"] == 3)
+    sites_meta = instance.api_sites().data
+    check("/sites 返回 refreshing/refresh_progress/rules_count",
+          "refreshing" in sites_meta and "refresh_progress" in sites_meta and sites_meta.get("rules_count", 0) >= 280)
+
     print()
     if FAILED:
         print(f"未通过 {len(FAILED)} 项:{FAILED}")

@@ -27,6 +27,7 @@
 """
 
 import contextlib
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
 import re
@@ -538,6 +539,8 @@ class SiteLevelBoard(_PluginBase):
     _level_alias_map: Dict[str, Dict[str, str]] = {}
 
     _lock = threading.Lock()
+    _live_hist_lock = threading.Lock()
+    _refresh_progress: Dict[str, int] = {"done": 0, "total": 0}
 
     # ---- 「站点页实时值」的内存 TTL 缓存 -----------------------------------
     # 为什么需要:__live_values 会真的去抓馒头 API / PTS / PT时间 的站点页(走公网,
@@ -891,6 +894,8 @@ class SiteLevelBoard(_PluginBase):
                          else "ok" if has_ladder else "unknown"),
                 "risk_text": worst.get("text"),
                 "exp_metric": c.get("exp_metric"),
+                "keep": c.get("keep"),
+                "has_unreadable_req": bool(c.get("has_unreadable_req")),
                 "source": c.get("source"), "updated": c.get("l1_updated"),
                 "evaluated": bool(c), "error": c.get("error"),
             })
@@ -905,6 +910,8 @@ class SiteLevelBoard(_PluginBase):
             "rules_count": len(LEVEL_SPECS_BY_DOMAIN),
             "builtin_count": len(BUILTIN_DOMAINS),
             "plugin_version": self.plugin_version,
+            "refreshing": self._lock.locked(),
+            "refresh_progress": dict(self._refresh_progress),
             # 别名表规模:让用户知道「等级名对不上」时插件到底做了多少努力
             "alias_groups": len(ALIAS_GROUPS), "alias_date": ALIAS_DATE})
 
@@ -1049,14 +1056,31 @@ class SiteLevelBoard(_PluginBase):
             logger.info("【站点等级看板】开始刷新%s" % ("(强制重抓站点页)" if force_live else ""))
             tracked = set(self.__tracked_ids())
             sites = [s for s in self.__sites_all() if int(s["id"]) in tracked]
-            out = []
-            for s in sites:
+            self._refresh_progress = {"done": 0, "total": len(sites)}
+
+            def _eval_one(s: Dict[str, Any]) -> Dict[str, Any]:
                 try:
-                    out.append(self.__evaluate(s, force_live=force_live))
+                    return self.__evaluate(s, force_live=force_live)
                 except Exception as e:
                     logger.error(f"【站点等级看板】站点 {s.get('name')} 评估失败:{e}")
-                    out.append({"site_id": s["id"], "site_name": s.get("name"), "domain": s.get("domain"),
-                                "level": None, "error": str(e), "reqs": [], "risks": [], "source": "error"})
+                    return {"site_id": s["id"], "site_name": s.get("name"), "domain": s.get("domain"),
+                            "level": None, "error": str(e), "reqs": [], "risks": [], "source": "error"}
+
+            results_by_id: Dict[int, Dict[str, Any]] = {}
+            workers = min(4, max(1, len(sites)))
+            if workers <= 1:
+                for s in sites:
+                    results_by_id[int(s["id"])] = _eval_one(s)
+                    self._refresh_progress["done"] += 1
+            else:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    fut_map = {pool.submit(_eval_one, s): int(s["id"]) for s in sites}
+                    for fut in as_completed(fut_map):
+                        sid = fut_map[fut]
+                        results_by_id[sid] = fut.result()
+                        self._refresh_progress["done"] += 1
+
+            out = [results_by_id[int(s["id"])] for s in sites if int(s["id"]) in results_by_id]
             state = {"time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "sites": out}
             self.save_data("level_state", state)
             with self._detail_lock:
@@ -1065,6 +1089,7 @@ class SiteLevelBoard(_PluginBase):
             logger.info("【站点等级看板】刷新完成:%d 个站点" % len(out))
             return "刷新完成(%d 个站点)" % len(out)
         finally:
+            self._refresh_progress = {"done": 0, "total": 0}
             self._lock.release()
 
     # ---- 单站评估 ---------------------------------------------------------
@@ -1099,6 +1124,7 @@ class SiteLevelBoard(_PluginBase):
 
         eta_days, confidence = self.__site_eta(reqs, cur, hist)
         manual_blocked = any(r["eta_kind"] == "manual" and not r["met"] for r in reqs)
+        has_unreadable_req = any(not r["met"] and r.get("current") is None for r in reqs)
         progress = self.__progress(reqs)
 
         risks = self.__risks(spec, cur, reqs, order_now, ladder, domain, live)
@@ -1117,6 +1143,7 @@ class SiteLevelBoard(_PluginBase):
             "has_ladder": bool(ladder),
             "is_top": bool(ladder) and order_now is not None and next_level is None,
             "next_has_alternative": bool((next_level or {}).get("has_alternative")),
+            "has_unreadable_req": has_unreadable_req,
             "eta_days": eta_days, "confidence": confidence,
             "manual_blocked": manual_blocked, "progress": progress,
             "reqs": reqs, "risks": risks,
@@ -1299,15 +1326,28 @@ class SiteLevelBoard(_PluginBase):
 
     @staticmethod
     def __progress(reqs: List[Dict[str, Any]]) -> Optional[float]:
-        """按「最紧条件」计进度:取所有条件达成度的最小值。"""
+        """按「最紧条件」计进度:取所有可读条件达成度的最小值。
+
+        ⚠️ 若存在「取不到当前值」的未达成条件(如 85 个外部站要求做种积分,但 MP
+           siteuserdata 不含该字段),且其余可读条件已全部达到 100%,绝不谎报 1.0(100%),
+           返回 None 交由前端明确提示「部分条件不可读」。
+        """
         if not reqs:
             return None
         vals = []
+        has_missing_unmet = False
         for r in reqs:
             t, c = r.get("target"), r.get("current")
             if t and isinstance(c, (int, float)):
                 vals.append(min(1.0, float(c) / float(t)))
-        return round(min(vals), 3) if vals else None
+            elif not r.get("met"):
+                has_missing_unmet = True
+        if not vals:
+            return None
+        lowest = round(min(vals), 3)
+        if lowest >= 1.0 and has_missing_unmet:
+            return None
+        return lowest
 
     # ---- 风险 -------------------------------------------------------------
     def __risks(self, spec, cur_row, reqs, order_now, ladder, domain,
@@ -1747,7 +1787,23 @@ class SiteLevelBoard(_PluginBase):
             logger.warn(f"【站点等级看板】读取站点账号名失败:{e}")
             return {}
 
+    @staticmethod
+    def __dedup_history_by_day(rows: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]:
+        """同一 updated_day 若有多条快照,只保留最新一条(防 Vue 表格重复 key 与斜率除零)。"""
+        by_day: Dict[str, Dict[str, Any]] = {}
+        ordered_keys: List[str] = []
+        for r in rows:
+            day = str(r.get("updated_day") or r.get("updated_time") or "")[:10]
+            if not day:
+                continue
+            if day not in by_day:
+                ordered_keys.append(day)
+            by_day[day] = r
+        deduped = [by_day[k] for k in ordered_keys]
+        return deduped[-limit:] if limit > 0 else deduped
+
     def __history(self, domain: str, limit: int = 14) -> List[Dict[str, Any]]:
+        fetch_n = max(limit * 2, limit + 10)
         sf, _, SiteUserData = self.__orm_models()
         if sf and SiteUserData:
             try:
@@ -1755,19 +1811,18 @@ class SiteLevelBoard(_PluginBase):
                     rows = (db.query(SiteUserData)
                             .filter(SiteUserData.domain == domain)
                             .order_by(SiteUserData.id.desc())
-                            .limit(limit).all())
-                    out = []
-                    for r in reversed(rows):
-                        out.append({c.name: getattr(r, c.name) for c in SiteUserData.__table__.columns})
-                    return out
+                            .limit(fetch_n).all())
+                    out = [{c.name: getattr(r, c.name) for c in SiteUserData.__table__.columns}
+                           for r in reversed(rows)]
+                    return self.__dedup_history_by_day(out, limit)
             except Exception as e:
                 logger.warn(f"【站点等级看板】ORM 读取站点历史失败({domain}),回退 SQLite:{e}")
         try:
             with contextlib.closing(self.__conn()) as con:
                 rows = [dict(r) for r in con.execute(
                     "select * from siteuserdata where domain=? order by id desc limit ?",
-                    (domain, limit))]
-                return list(reversed(rows))
+                    (domain, fetch_n))]
+                return self.__dedup_history_by_day(list(reversed(rows)), limit)
         except Exception as e:
             logger.warn(f"【站点等级看板】读取站点数据失败({domain}):{e}")
             return []
@@ -1803,25 +1858,26 @@ class SiteLevelBoard(_PluginBase):
         upload/download)混在新样本里会把中位数斜率彻底带偏,留着比不留更糟。
         """
         try:
-            all_live = self.get_data("live_history") or {}
-            arr = list(all_live.get(str(sid)) or [])
-            # 口径升级:老版本样本整段作废
-            if arr and any(e.get("v") != LIVE_SCHEMA_VERSION for e in arr):
-                dropped = len([e for e in arr if e.get("v") != LIVE_SCHEMA_VERSION])
-                logger.info(f"【站点等级看板】站点 {sid} 的 live_history 口径升级"
-                            f"(v→{LIVE_SCHEMA_VERSION}),丢弃 {dropped} 条旧样本重新积累")
-                arr = []
-            now = datetime.now()
-            row = {"updated_day": now.strftime("%Y-%m-%d"),
-                   "updated_time": now.strftime("%Y-%m-%d %H:%M:%S"),
-                   "v": LIVE_SCHEMA_VERSION}
-            row.update({k: v for k, v in live.items() if isinstance(v, (int, float))})
-            if arr and arr[-1].get("updated_day") == row["updated_day"]:
-                arr[-1] = row            # 同一天只留最后一条,避免日内样本淹没日粒度
-            else:
-                arr.append(row)
-            all_live[str(sid)] = arr[-288:]
-            self.save_data("live_history", all_live)
+            with self._live_hist_lock:
+                all_live = self.get_data("live_history") or {}
+                arr = list(all_live.get(str(sid)) or [])
+                # 口径升级:老版本样本整段作废
+                if arr and any(e.get("v") != LIVE_SCHEMA_VERSION for e in arr):
+                    dropped = len([e for e in arr if e.get("v") != LIVE_SCHEMA_VERSION])
+                    logger.info(f"【站点等级看板】站点 {sid} 的 live_history 口径升级"
+                                f"(v→{LIVE_SCHEMA_VERSION}),丢弃 {dropped} 条旧样本重新积累")
+                    arr = []
+                now = datetime.now()
+                row = {"updated_day": now.strftime("%Y-%m-%d"),
+                       "updated_time": now.strftime("%Y-%m-%d %H:%M:%S"),
+                       "v": LIVE_SCHEMA_VERSION}
+                row.update({k: v for k, v in live.items() if isinstance(v, (int, float))})
+                if arr and arr[-1].get("updated_day") == row["updated_day"]:
+                    arr[-1] = row            # 同一天只留最后一条,避免日内样本淹没日粒度
+                else:
+                    arr.append(row)
+                all_live[str(sid)] = arr[-288:]
+                self.save_data("live_history", all_live)
         except Exception as e:
             logger.warn(f"【站点等级看板】记录 live_history 失败:{e}")
 
@@ -2160,8 +2216,9 @@ class SiteLevelBoard(_PluginBase):
                 proxies = settings.PROXY or None       # ⚠️ settings.PROXY 已是 dict
             except Exception:
                 proxies = None
+        read_timeout = int(row["timeout"] or self._timeout)
         kwargs: Dict[str, Any] = {"headers": headers, "proxies": proxies,
-                                  "timeout": int(row["timeout"] or self._timeout)}
+                                  "timeout": (min(10, read_timeout), read_timeout)}
         if ck and not extra_headers:
             kwargs["cookies"] = ck
         if method == "POST":
@@ -2169,6 +2226,8 @@ class SiteLevelBoard(_PluginBase):
             response = requests.post(url, json=json_body if json_body is not None else {}, **kwargs)
         else:
             response = requests.get(url, **kwargs)
+        if response.status_code != 200 and self._debug:
+            logger.warn(f"【站点等级看板】{site.get('name')} 请求返回 HTTP {response.status_code}: {url}")
         return response.text if response.status_code == 200 else ""
 
     # =====================================================================
