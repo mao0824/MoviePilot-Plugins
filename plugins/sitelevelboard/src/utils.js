@@ -36,12 +36,34 @@ export function fmtEta(days) {
 export const CONFIDENCE_LABEL = { high: '高', mid: '中', low: '低', none: '不足' }
 
 export const SOURCE_LABEL = {
+  site_page: '站点页',
   site_page_verified: '站点页(已校验)',
   site_page_diff: '站点页(与快照不一致)',
   ptd_snapshot: '内置快照',
+  depiler_snapshot: '规则库(depiler)',
   manual: '手动规则',
   l1_only: '仅当前等级',
   error: '评估失败',
+}
+
+/**
+ * 等级名的匹配强度。exact 之外都要显式标出来:
+ * 「靠别名猜的档位」和「原文一致的档位」可信度不一样,混在一起看会把猜的当成的。
+ */
+export const LEVEL_MATCH_LABEL = {
+  exact: '原文一致',
+  compact: '空格差异',
+  alias: '别名匹配',
+  user_alias: '自定义别名',
+  ambiguous: '别名歧义',
+  off_ladder: '不在阶梯内',
+  none: '未识别',
+  empty: '站点未给等级',
+}
+
+/** 需要让人复核的匹配方式(不是原文一致,就不能装作一样可信)。 */
+export function isSoftMatch(how) {
+  return how === 'alias' || how === 'compact' || how === 'user_alias'
 }
 
 export function fmtNum(v, digits = 2) {

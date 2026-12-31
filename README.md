@@ -9,7 +9,7 @@ MoviePilot **v3** 插件市场仓库。
 
 | 插件 | 版本 | 状态 |
 |---|---|---|
-| `SiteLevelBoard` 站点等级看板 | v0.1.3 → 打磨中 | **未上架**（下架前版本为 v0.1.3；代码在 `plugins/sitelevelboard/` 与 `dev` 分支） |
+| [站点等级看板](plugins/sitelevelboard) `SiteLevelBoard` | v0.4.0 | 把绑定站点的等级 / 下一级条件 / ETA / 全部阶梯 / 保号与封号风险汇成一页，附全站对比与流量时间线；内置 290 个域名的全指标等级规则库 + 等级名别名表，兼容 SQLite / PostgreSQL |
 
 ## 安装
 
@@ -24,9 +24,9 @@ https://github.com/mao0824/MoviePilot-Plugins
 ## 设计约定
 
 - **不绑定任何特定环境**：站点、阈值、通知渠道全部走配置页；
-- **不依赖其它插件**：数据只来自 MoviePilot 自带的 `user.db`（`siteuserdata` 每日快照）、站点页，
-  以及插件自己落盘的数据；
-- **等级规则**：站点页优先 → 内置快照（来源 [PT-depiler](https://github.com/pt-plugins/PT-depiler)，MIT）兜底 → 可手动覆盖。
+- **不依赖其它插件**：数据只来自 MoviePilot 自带的站点表与 `siteuserdata` 每日快照（优先走 ORM 原生兼容 SQLite / PostgreSQL）、站点页/官方 API，以及插件自己落盘的数据；
+- **等级规则**：站点页优先 → 内置规则库（290 个域名，来源 [PT-depiler](https://github.com/pt-plugins/PT-depiler)，MIT）兜底 → 可手动覆盖；
+  规则**严格按域名索引**，绝不依赖本地站点 ID。
 
 ## 仓库结构
 

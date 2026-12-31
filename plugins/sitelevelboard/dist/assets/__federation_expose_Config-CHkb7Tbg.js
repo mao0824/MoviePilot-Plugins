@@ -1,10 +1,14 @@
 import { importShared } from './__federation_fn_import-JrT3xvdd.js';
-import { d as describeError, u as unwrapResponse } from './utils-CnnlG5Jx.js';
+import { d as describeError, u as unwrapResponse } from './utils-K5WpBm72.js';
 
-const {createElementVNode:_createElementVNode,resolveComponent:_resolveComponent,openBlock:_openBlock,createBlock:_createBlock,createCommentVNode:_createCommentVNode,toDisplayString:_toDisplayString,createTextVNode:_createTextVNode,withCtx:_withCtx,createVNode:_createVNode} = await importShared('vue');
+const {createElementVNode:_createElementVNode,resolveComponent:_resolveComponent,openBlock:_openBlock,createBlock:_createBlock,createCommentVNode:_createCommentVNode,toDisplayString:_toDisplayString,createTextVNode:_createTextVNode,withCtx:_withCtx,createVNode:_createVNode,createElementBlock:_createElementBlock} = await importShared('vue');
 
 
-const _hoisted_1 = { class: "d-flex align-center" };
+const _hoisted_1 = {
+  key: 0,
+  class: "text-caption text-medium-emphasis mt-2"
+};
+const _hoisted_2 = { class: "d-flex align-center flex-wrap ga-2" };
 
 const {onMounted,ref} = await importShared('vue');
 
@@ -31,9 +35,11 @@ const emit = __emit;
 // ABS_BASE 仅供独立开发(无 api prop,退化为 fetch)使用。
 const ABS_BASE = `/api/v1/${REL_BASE}`;
 const saving = ref(false);
+const testing = ref(false);
 const loading = ref(true);
 const message = ref('');
 const messageType = ref('success');
+const rulesMeta = ref({ rules_count: 0, builtin_count: 0, snapshot_date: '', alias_groups: 0 });
 
 const form = ref({
   enabled: false,
@@ -53,6 +59,7 @@ const form = ref({
   timeout: 20,
   manual_first: false,
   manual_rules: '',
+  level_aliases: '',
   debug: false,
 });
 
@@ -75,8 +82,19 @@ async function req(method, path, body) {
 
 onMounted(async () => {
   try {
-    const cfg = (await req('get', '/config')) || {};
-    form.value = { ...form.value, ...cfg };
+    const [cfg, sitesMeta] = await Promise.all([
+      req('get', '/config'),
+      req('get', '/sites').catch(() => null),
+    ]);
+    form.value = { ...form.value, ...(cfg || {}) };
+    if (sitesMeta) {
+      rulesMeta.value = {
+        rules_count: sitesMeta.rules_count || 0,
+        builtin_count: sitesMeta.builtin_count || 0,
+        snapshot_date: sitesMeta.snapshot_date || '',
+        alias_groups: sitesMeta.alias_groups || 0,
+      };
+    }
   } catch (e) {
     message.value = describeError(e);
     messageType.value = 'error';
@@ -86,12 +104,30 @@ onMounted(async () => {
 });
 
 async function save() {
+  const cronParts = String(form.value.cron || '').trim().split(/\s+/).filter(Boolean);
+  if (cronParts.length !== 5) {
+    message.value = '刷新周期(cron)必须为 5 段格式,例如 45 8 * * *';
+    messageType.value = 'warning';
+    return
+  }
+  const timeout = Number(form.value.timeout);
+  if (!Number.isFinite(timeout) || timeout < 5 || timeout > 120) {
+    message.value = '请求超时(秒)需在 5 ~ 120 之间';
+    messageType.value = 'warning';
+    return
+  }
+  const etaDays = Number(form.value.eta_threshold_days);
+  if (!Number.isFinite(etaDays) || etaDays < 1 || etaDays > 365) {
+    message.value = 'ETA 阈值(天)需在 1 ~ 365 之间';
+    messageType.value = 'warning';
+    return
+  }
   saving.value = true;
   message.value = '';
   try {
-    const payload = { ...form.value, run_once: form.value.run_once };
+    const payload = { ...form.value, timeout: Math.round(timeout), eta_threshold_days: Math.round(etaDays) };
     const res = await req('post', '/config/save', payload);
-    message.value = res?.message || '配置已保存';
+    message.value = res?.message || '配置已保存(已自动刷新缓存)';
     messageType.value = 'success';
     emit('action');
   } catch (e) {
@@ -99,6 +135,21 @@ async function save() {
     messageType.value = 'error';
   } finally {
     saving.value = false;
+  }
+}
+
+async function testNotify() {
+  testing.value = true;
+  message.value = '';
+  try {
+    const res = await req('post', '/test_notify', {});
+    message.value = res?.message || '测试通知已发送';
+    messageType.value = 'info';
+  } catch (e) {
+    message.value = describeError(e);
+    messageType.value = 'error';
+  } finally {
+    testing.value = false;
   }
 }
 
@@ -124,8 +175,8 @@ return (_ctx, _cache) => {
     class: "pa-4"
   }, {
     default: _withCtx(() => [
-      _cache[24] || (_cache[24] = _createElementVNode("div", { class: "text-h6 mb-1" }, "站点等级看板 · 配置", -1)),
-      _cache[25] || (_cache[25] = _createElementVNode("div", { class: "text-caption text-medium-emphasis mb-3" }, " 站点列表的增删在「数据」页(左侧列表 + 新增站点)。 ", -1)),
+      _cache[28] || (_cache[28] = _createElementVNode("div", { class: "text-h6 mb-1" }, "站点等级看板 · 配置", -1)),
+      _cache[29] || (_cache[29] = _createElementVNode("div", { class: "text-caption text-medium-emphasis mb-3" }, " 站点列表的增删在「数据」页(左侧列表 + 新增站点)。 ", -1)),
       (loading.value)
         ? (_openBlock(), _createBlock(_component_VProgressLinear, {
             key: 0,
@@ -154,7 +205,7 @@ return (_ctx, _cache) => {
       }, {
         default: _withCtx(() => [
           _createVNode(_component_VCardTitle, { class: "text-subtitle-2" }, {
-            default: _withCtx(() => [...(_cache[17] || (_cache[17] = [
+            default: _withCtx(() => [...(_cache[18] || (_cache[18] = [
               _createTextVNode("① 通用", -1)
             ]))]),
             _: 1
@@ -312,7 +363,7 @@ return (_ctx, _cache) => {
       }, {
         default: _withCtx(() => [
           _createVNode(_component_VCardTitle, { class: "text-subtitle-2" }, {
-            default: _withCtx(() => [...(_cache[18] || (_cache[18] = [
+            default: _withCtx(() => [...(_cache[19] || (_cache[19] = [
               _createTextVNode("② 通知(三个开关可任意组合)", -1)
             ]))]),
             _: 1
@@ -408,7 +459,7 @@ return (_ctx, _cache) => {
       }, {
         default: _withCtx(() => [
           _createVNode(_component_VCardTitle, { class: "text-subtitle-2" }, {
-            default: _withCtx(() => [...(_cache[19] || (_cache[19] = [
+            default: _withCtx(() => [...(_cache[20] || (_cache[20] = [
               _createTextVNode("③ 数据源", -1)
             ]))]),
             _: 1
@@ -428,7 +479,7 @@ return (_ctx, _cache) => {
                         "onUpdate:modelValue": _cache[12] || (_cache[12] = $event => ((form.value.prefer_source) = $event)),
                         items: [
               { title: '站点页优先(推荐)', value: 'site_page' },
-              { title: '内置快照优先', value: 'snapshot' }],
+              { title: '规则库优先', value: 'snapshot' }],
                         "item-title": "title",
                         "item-value": "value",
                         label: "等级规则优先来源",
@@ -473,7 +524,14 @@ return (_ctx, _cache) => {
                   })
                 ]),
                 _: 1
-              })
+              }),
+              (rulesMeta.value.rules_count)
+                ? (_openBlock(), _createElementBlock("div", _hoisted_1, [
+                    _cache[21] || (_cache[21] = _createTextVNode(" 内置等级规则库:共 ", -1)),
+                    _createElementVNode("b", null, _toDisplayString(rulesMeta.value.rules_count), 1),
+                    _createTextVNode(" 个域名(" + _toDisplayString(rulesMeta.value.builtin_count) + " 个核对快照 + " + _toDisplayString(Math.max(0, rulesMeta.value.rules_count - rulesMeta.value.builtin_count)) + " 个 PT-depiler 规则 · 快照 " + _toDisplayString(rulesMeta.value.snapshot_date || '-') + ") · 等级名别名 " + _toDisplayString(rulesMeta.value.alias_groups) + " 组。 ", 1)
+                  ]))
+                : _createCommentVNode("", true)
             ]),
             _: 1
           })
@@ -486,7 +544,7 @@ return (_ctx, _cache) => {
       }, {
         default: _withCtx(() => [
           _createVNode(_component_VCardTitle, { class: "text-subtitle-2" }, {
-            default: _withCtx(() => [...(_cache[20] || (_cache[20] = [
+            default: _withCtx(() => [...(_cache[22] || (_cache[22] = [
               _createTextVNode("④ 规则与兜底", -1)
             ]))]),
             _: 1
@@ -509,16 +567,27 @@ return (_ctx, _cache) => {
                 density: "compact",
                 variant: "outlined",
                 "hide-details": "",
-                placeholder: "站点ID|等级名|条件表达式,如:2|Lv.4|经验>=20000"
+                placeholder: "域名|等级名|条件表达式,如:m-team.cc|Power User|下载>=200;也兼容旧的站点ID写法"
               }, null, 8, ["modelValue"]),
-              _cache[21] || (_cache[21] = _createElementVNode("div", { class: "text-caption text-medium-emphasis mt-2" }, " 站点不公开等级门槛时(如馒头)用内置快照兜底,数据页会标注来源与快照日期;有更准的门槛可填在这里覆盖。 ", -1))
+              _cache[23] || (_cache[23] = _createElementVNode("div", { class: "text-caption text-medium-emphasis mt-2 mb-3" }, " 站点不公开等级门槛时(如馒头)用内置快照兜底,数据页会标注来源与快照日期;有更准的门槛可填在这里覆盖。 ", -1)),
+              _createVNode(_component_VTextarea, {
+                modelValue: form.value.level_aliases,
+                "onUpdate:modelValue": _cache[17] || (_cache[17] = $event => ((form.value.level_aliases) = $event)),
+                label: "等级名别名(每行一条)",
+                rows: "3",
+                density: "compact",
+                variant: "outlined",
+                "hide-details": "",
+                placeholder: "域名|站点显示的等级名|规则库里的等级名,如:ptskit.org|贵宾|VIP"
+              }, null, 8, ["modelValue"]),
+              _cache[24] || (_cache[24] = _createElementVNode("div", { class: "text-caption text-medium-emphasis mt-2" }, " 站点显示的等级名和规则库写法不一致时填这里(不必重抄整个阶梯)。 内置别名表已覆盖常见中英写法与括号别名;站点详情里「对不上档位」时会给出可复制的写法。 ", -1))
             ]),
             _: 1
           })
         ]),
         _: 1
       }),
-      _createElementVNode("div", _hoisted_1, [
+      _createElementVNode("div", _hoisted_2, [
         _createVNode(_component_VBtn, {
           color: "primary",
           variant: "flat",
@@ -526,13 +595,24 @@ return (_ctx, _cache) => {
           loading: saving.value,
           onClick: save
         }, {
-          default: _withCtx(() => [...(_cache[22] || (_cache[22] = [
+          default: _withCtx(() => [...(_cache[25] || (_cache[25] = [
             _createTextVNode(" 保存配置 ", -1)
           ]))]),
           _: 1
         }, 8, ["loading"]),
+        _createVNode(_component_VBtn, {
+          variant: "tonal",
+          "prepend-icon": "mdi-bell-check-outline",
+          loading: testing.value,
+          onClick: testNotify
+        }, {
+          default: _withCtx(() => [...(_cache[26] || (_cache[26] = [
+            _createTextVNode(" 测试通知 ", -1)
+          ]))]),
+          _: 1
+        }, 8, ["loading"]),
         _createVNode(_component_VSpacer),
-        _cache[23] || (_cache[23] = _createElementVNode("span", { class: "text-caption text-medium-emphasis" }, "保存会重新初始化插件并刷新调度(等效插件列表里点保存)", -1))
+        _cache[27] || (_cache[27] = _createElementVNode("span", { class: "text-caption text-medium-emphasis" }, "保存会重新初始化插件并刷新调度与缓存", -1))
       ])
     ]),
     _: 1
