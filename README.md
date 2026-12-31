@@ -9,7 +9,7 @@ MoviePilot **v3** 插件市场仓库。
 
 | 插件 | 版本 | 状态 |
 |---|---|---|
-| [站点等级看板](plugins/sitelevelboard) `SiteLevelBoard` | v0.4.0 | 把绑定站点的等级 / 下一级条件 / ETA / 全部阶梯 / 保号与封号风险汇成一页，附全站对比与流量时间线；内置 290 个域名的全指标等级规则库 + 等级名别名表，兼容 SQLite / PostgreSQL |
+| [站点等级看板](plugins/sitelevelboard) `SiteLevelBoard` | v1.0.0 | 把绑定站点的等级 / 下一级条件 / ETA / 全部阶梯 / 保号与封号风险汇成一页，附全站对比与流量时间线；内置 290 个域名的全指标等级规则库 + 等级名别名表，兼容 SQLite / PostgreSQL |
 
 ## 安装
 
