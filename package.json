@@ -20,13 +20,14 @@
     "name": "做种诊断与迁移",
     "description": "PT 站点换域名/Tracker 批量替换（干跑预览与一键回滚）、跨下载器路径共享保护的废种安全分诊，以及 Tracker 批量异常巡检。",
     "labels": "站点|下载管理|工具",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "icon": "https://raw.githubusercontent.com/mao0824/MoviePilot-Plugins/main/icons/seed-doctor.png",
     "author": "Niven",
     "level": 1,
     "v3": true,
     "release": true,
     "history": {
+      "v1.0.2": "新增 Tracker 连通性一键诊断（DNS 解析与直连/代理对比探测，自动给出排查建议并直达换域名）；修复全览页跳转分诊时未自动勾选超时/报错异常类型的问题。",
       "v1.0.1": "将「启用插件」与「定时异常巡检」拆分为独立开关（默认启用插件、关闭定时巡检）；补齐全链路插件运行日志输出；扩展 URL 脱敏规则以覆盖 credential 参数与 /tracker/<hash>/ 路径凭据。",
       "v1.0.0": "首版正式发布：自动复用 MoviePilot 的 qBittorrent（v4/v5）与 Transmission（3/4）配置；提供全览诊断、Tracker 批量替换与一键回滚、跨下载器双向路径共享保护的废种安全分诊，以及可选定时异常巡检告警。"
     }

@@ -98,11 +98,11 @@ def main() -> int:
     inst.get_data = lambda k, d=None: store.get(k, d)
     inst.init_plugin({"enabled": True, "protected_paths": "/media\n/keep"})
     paths = [a["path"] for a in inst.get_api()]
-    expected = ["/overview", "/migrate/preview", "/migrate/apply", "/migrate/rollback",
+    expected = ["/overview", "/diagnose", "/migrate/preview", "/migrate/apply", "/migrate/rollback",
                 "/triage/scan", "/triage/execute", "/history", "/config", "/config/save", "/test_notify"]
     for ep in expected:
         check(ep, ep in paths)
-    check(f"端点总数 {len(paths)} == 10", len(paths) == 10)
+    check(f"端点总数 {len(paths)} == 11", len(paths) == 11)
 
     print("[4] 脱敏与路径包含引擎")
     masked = mod.mask_tracker_url("https://tracker.old.org/announce.php?passkey=abcdef1234567890&foo=1")
@@ -186,6 +186,24 @@ def main() -> int:
         for w in denylist:
             if w in txt:
                 check(f"{p.relative_to(ROOT)} 不含 {w!r}", False)
+
+    print("[8] 连通性诊断安全护栏与结论判定")
+    for bad in ("127.0.0.1", "localhost", "192.168.1.1", "bad host!", "", "(无 Tracker)", "a..b.com"):
+        ok, _msg, _ips = mod.validate_public_host(bad)
+        check(f"validate_public_host 拒绝 {bad!r}", not ok)
+        r_bad = inst.api_diagnose(mod.DiagnosePayload(host=bad))
+        check(f"api_diagnose 拒绝 {bad!r}", not r_bad.success)
+
+    v1 = mod.classify_diagnose_verdict(direct_ok=True, proxy_configured=True, proxy_ok=True, dns_ok=True)
+    check("结论: 直连正常 → success 且不建议迁移", v1["severity"] == "success" and v1["verdict"] == "直连正常" and not v1["suggest_migrate"])
+    v2 = mod.classify_diagnose_verdict(direct_ok=False, proxy_configured=True, proxy_ok=True, dns_ok=True)
+    check("结论: 直连受阻代理可达 → warning 且建议迁移", v2["severity"] == "warning" and v2["verdict"] == "直连受阻，但代理可达" and v2["suggest_migrate"])
+    v3 = mod.classify_diagnose_verdict(direct_ok=False, proxy_configured=True, proxy_ok=False, dns_ok=True)
+    check("结论: 直连与代理均不可达 → error 且建议迁移", v3["severity"] == "error" and v3["verdict"] == "直连与代理均不可达" and v3["suggest_migrate"])
+    v4 = mod.classify_diagnose_verdict(direct_ok=False, proxy_configured=False, proxy_ok=None, dns_ok=True)
+    check("结论: 直连不可达(无代理) → warning 且建议迁移", v4["severity"] == "warning" and v4["verdict"] == "直连不可达（未配置代理对照）" and v4["suggest_migrate"])
+    v5 = mod.classify_diagnose_verdict(direct_ok=False, proxy_configured=True, proxy_ok=False, dns_ok=False)
+    check("结论: 域名无法解析 → error 且建议迁移", v5["severity"] == "error" and v5["verdict"] == "域名无法解析" and v5["suggest_migrate"])
 
     print()
     if FAILED:
