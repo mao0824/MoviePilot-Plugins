@@ -20,10 +20,13 @@
   * 所有破坏性操作必须先预览再显式确认,默认干跑,不自动删种。
 """
 
+import ipaddress
 import json
 import os
 import posixpath
 import re
+import socket
+import ssl
 import threading
 import time
 import uuid
@@ -192,6 +195,206 @@ def is_path_protected(path: str, prefixes: Sequence[str]) -> bool:
         if norm == pref or norm.startswith(pref + "/"):
             return True
     return False
+
+
+_HOST_RE = re.compile(r"^[a-z0-9.-]+$")
+
+
+def _is_non_public_ip(ip_str: str) -> bool:
+    try:
+        addr = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return True
+    return (
+        addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_reserved
+        or addr.is_multicast
+        or addr.is_unspecified
+    )
+
+
+def validate_public_host(host: str) -> Tuple[bool, str, List[str]]:
+    """校验待诊断的 Tracker 域名是否为合法公网地址(防止 SSRF 探测内网)。
+
+    返回 ``(ok, error_message, resolved_ips)``。
+    DNS 解析失败时返回 ``(True, "", [])``，交由后续探测输出「域名无法解析」结论。
+    """
+    raw = str(host or "").strip().lower().strip(".")
+    if not raw or raw == "(无 tracker)":
+        return False, "无效的 Tracker 域名", []
+    if raw == "localhost" or raw.endswith(".localhost") or raw.endswith(".local"):
+        return False, "出于安全限制，仅允许诊断公网 Tracker 域名", []
+    if len(raw) > 253 or ".." in raw or raw.startswith("-") or raw.endswith("-") or not _HOST_RE.match(raw):
+        return False, "Tracker 域名格式不合法", []
+
+    # 若本身是 IP 字面量, 直接检查公网属性
+    try:
+        ipaddress.ip_address(raw)
+        if _is_non_public_ip(raw):
+            return False, "出于安全限制，仅允许诊断公网 Tracker 域名", []
+        return True, "", [raw]
+    except ValueError:
+        pass
+
+    try:
+        infos = socket.getaddrinfo(raw, 443, type=socket.SOCK_STREAM)
+    except Exception:
+        return True, "", []
+
+    ips = sorted({info[4][0] for info in infos if info and info[4]})
+    for ip_str in ips:
+        if _is_non_public_ip(ip_str):
+            return False, "出于安全限制，仅允许诊断公网 Tracker 域名", []
+    return True, "", ips
+
+
+def classify_diagnose_verdict(
+    direct_ok: bool,
+    proxy_configured: bool,
+    proxy_ok: Optional[bool],
+    dns_ok: bool,
+) -> Dict[str, Any]:
+    """根据 DNS、直连与代理探测结果输出可读诊断结论与建议。"""
+    if not dns_ok and not proxy_ok:
+        return {
+            "severity": "error",
+            "verdict": "域名无法解析",
+            "advice": "DNS 无法解析该域名（且代理未连通），请确认站点是否已更换域名或停服。",
+            "suggest_migrate": True,
+        }
+    if direct_ok:
+        return {
+            "severity": "success",
+            "verdict": "直连正常",
+            "advice": "当前网络直连该 Tracker 正常。若个别种子仍提示超时，可能是偶发抖动，可稍后重新汇报观察。",
+            "suggest_migrate": False,
+        }
+    if proxy_configured and proxy_ok:
+        return {
+            "severity": "warning",
+            "verdict": "直连受阻，但代理可达",
+            "advice": "站点本身存活，但下载器直连被阻断或握手超时。建议前往站点查看是否有官方备用/直连 Tracker 域名，然后点击「去换域名」批量迁移。",
+            "suggest_migrate": True,
+        }
+    if proxy_configured and not proxy_ok:
+        return {
+            "severity": "error",
+            "verdict": "直连与代理均不可达",
+            "advice": "直连和代理均无法连通该 Tracker，可能是站点维护中或已更换域名，请先核实站点公告，切勿贸然删种。",
+            "suggest_migrate": True,
+        }
+    return {
+        "severity": "warning",
+        "verdict": "直连不可达（未配置代理对照）",
+        "advice": "直连探测失败，且未检测到 MoviePilot 代理配置可供对照。建议核实站点公告是否提供备用域名，或检查网络连通性。",
+        "suggest_migrate": True,
+    }
+
+
+def _format_probe_error(exc: Exception) -> str:
+    msg = str(exc or "").lower()
+    name = type(exc).__name__.lower()
+    if "ssl" in msg or "handshake" in msg or "certificate" in msg or "ssl" in name:
+        return "SSL 握手超时或失败"
+    if "timed out" in msg or "timeout" in msg or "timeout" in name:
+        return "连接超时"
+    if "refused" in msg:
+        return "连接被拒绝"
+    if "name or service not known" in msg or "getaddrinfo" in msg or "nodename" in msg:
+        return "DNS 解析失败"
+    if "reset" in msg:
+        return "连接被重置"
+    if "proxy" in msg:
+        return "代理连接失败"
+    return f"连接异常（{type(exc).__name__}）"
+
+
+def _get_mp_proxy_url() -> Optional[str]:
+    """读取 MoviePilot 配置的代理地址(仅用于内部探测请求, 绝不在响应或日志中回显)。"""
+    raw: Any = None
+    try:
+        from app.core.config import settings
+        raw = getattr(settings, "PROXY_HOST", None)
+    except Exception:
+        raw = None
+
+    if not raw:
+        for env_key in ("PROXY_HOST", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+            val = os.environ.get(env_key)
+            if val:
+                raw = val
+                break
+
+    if isinstance(raw, dict):
+        raw = raw.get("https") or raw.get("http") or ""
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    if "://" not in text:
+        text = "http://" + text
+    return text
+
+
+def _probe_tracker_endpoint(
+    url: str,
+    proxy_url: Optional[str] = None,
+    timeout: Tuple[int, int] = (4, 5),
+) -> Dict[str, Any]:
+    """无凭据探测 Tracker 端点可达性(仅请求不含 passkey 的基础路径)。"""
+    headers = {"User-Agent": "qBittorrent/5.2.4"}
+    t0 = time.monotonic()
+    try:
+        import requests  # type: ignore
+
+        sess = requests.Session()
+        sess.trust_env = False
+        kwargs: Dict[str, Any] = {
+            "headers": headers,
+            "timeout": timeout,
+            "allow_redirects": False,
+        }
+        if proxy_url:
+            kwargs["proxies"] = {"http": proxy_url, "https": proxy_url}
+        try:
+            resp = sess.get(url, **kwargs)
+            code = int(resp.status_code)
+            ms = int((time.monotonic() - t0) * 1000)
+            if code < 500:
+                return {"ok": True, "status": code, "ms": ms, "error": ""}
+            return {"ok": False, "status": code, "ms": ms, "error": f"HTTP {code}"}
+        finally:
+            sess.close()
+    except ImportError:
+        import urllib.error
+        import urllib.request
+
+        handlers: List[Any] = [
+            urllib.request.HTTPSHandler(context=ssl.create_default_context()),
+            urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url} if proxy_url else {}),
+        ]
+        opener = urllib.request.build_opener(*handlers)
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with opener.open(req, timeout=timeout[1]) as resp:
+                code = int(getattr(resp, "status", 200))
+                ms = int((time.monotonic() - t0) * 1000)
+                if code < 500:
+                    return {"ok": True, "status": code, "ms": ms, "error": ""}
+                return {"ok": False, "status": code, "ms": ms, "error": f"HTTP {code}"}
+        except urllib.error.HTTPError as e:
+            code = int(e.code)
+            ms = int((time.monotonic() - t0) * 1000)
+            if code < 500:
+                return {"ok": True, "status": code, "ms": ms, "error": ""}
+            return {"ok": False, "status": code, "ms": ms, "error": f"HTTP {code}"}
+        except Exception as e:
+            ms = int((time.monotonic() - t0) * 1000)
+            return {"ok": False, "status": None, "ms": ms, "error": _format_probe_error(e)}
+    except Exception as e:
+        ms = int((time.monotonic() - t0) * 1000)
+        return {"ok": False, "status": None, "ms": ms, "error": _format_probe_error(e)}
 
 
 def build_triage_groups(
@@ -634,6 +837,10 @@ class TriageExecutePayload(BaseModel):
     delete_files: bool = False
 
 
+class DiagnosePayload(BaseModel):
+    host: str = ""
+
+
 class ConfigPayload(BaseModel):
     enabled: Optional[bool] = None
     patrol_enabled: Optional[bool] = None
@@ -652,7 +859,7 @@ class SeedDoctor(_PluginBase):
     plugin_name = "做种诊断与迁移"
     plugin_desc = "PT 站点换域名/Tracker 批量替换(带干跑与一键回滚)、跨下载器路径共享保护的废种安全分诊，以及 Tracker 批量异常巡检。"
     plugin_icon = "https://raw.githubusercontent.com/mao0824/MoviePilot-Plugins/main/icons/seed-doctor.png"
-    plugin_version = "1.0.1"
+    plugin_version = "1.0.2"
     plugin_author = "Niven"
     author_url = "https://github.com/mao0824"
     plugin_config_prefix = "seeddoctor_"
@@ -715,6 +922,8 @@ class SeedDoctor(_PluginBase):
         return [
             {"path": "/overview", "endpoint": self.api_overview, "methods": ["GET"],
              "auth": "bear", "summary": "全览诊断(下载器列表 + Tracker 域名健康分布)"},
+            {"path": "/diagnose", "endpoint": self.api_diagnose, "methods": ["POST"],
+             "auth": "bear", "summary": "Tracker 域名连通性诊断(DNS + 直连 vs 代理)"},
             {"path": "/migrate/preview", "endpoint": self.api_migrate_preview, "methods": ["POST"],
              "auth": "bear", "summary": "Tracker 批量替换干跑预览"},
             {"path": "/migrate/apply", "endpoint": self.api_migrate_apply, "methods": ["POST"],
@@ -865,6 +1074,73 @@ class SeedDoctor(_PluginBase):
         except Exception as e:
             logger.error(f"【SeedDoctor】全览诊断失败:{e}")
             return schemas.Response(success=False, message=f"诊断失败:{e}")
+
+    # =====================================================================
+    # API 1.5: Tracker 域名连通性诊断(DNS + 直连 vs 代理)
+    # =====================================================================
+    def _resolve_safe_probe_path(self, host: str) -> str:
+        """从缓存里判断探测路径类型(仅返回无凭据的 /announce.php 或 /announce)。"""
+        with self._cache_lock:
+            snap = dict(self._scan_cache) if self._scan_cache else {}
+        for t in snap.get("torrents") or []:
+            if (t.get("primary_host") or "").lower() != host:
+                continue
+            for tr in t.get("trackers") or []:
+                raw_url = str(tr.get("url") or "")
+                if extract_tracker_host(raw_url) == host:
+                    p = (urlsplit(raw_url).path or "").lower()
+                    if "announce.php" in p:
+                        return "/announce.php"
+                    if "announce" in p:
+                        return "/announce"
+        return "/announce.php"
+
+    def api_diagnose(self, payload: DiagnosePayload):
+        host = str(payload.host or "").strip().lower().strip(".")
+        ok, err, ips = validate_public_host(host)
+        if not ok:
+            return schemas.Response(success=False, message=err)
+
+        probe_path = self._resolve_safe_probe_path(host)
+        probe_url = f"https://{host}{probe_path}"
+        proxy_url = _get_mp_proxy_url()
+
+        try:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                fut_direct = pool.submit(_probe_tracker_endpoint, probe_url, None, (4, 5))
+                fut_proxy = pool.submit(_probe_tracker_endpoint, probe_url, proxy_url, (4, 5)) if proxy_url else None
+                direct_res = fut_direct.result()
+                proxy_res = fut_proxy.result() if fut_proxy is not None else None
+
+            dns_ok = bool(ips)
+            proxy_ok = bool(proxy_res.get("ok")) if proxy_res is not None else None
+            verdict_info = classify_diagnose_verdict(
+                direct_ok=bool(direct_res.get("ok")),
+                proxy_configured=bool(proxy_url),
+                proxy_ok=proxy_ok,
+                dns_ok=dns_ok,
+            )
+
+            logger.info(
+                f"【SeedDoctor】连通性诊断: {host} | DNS={len(ips)} IP | "
+                f"直连={'OK' if direct_res.get('ok') else direct_res.get('error')}({direct_res.get('ms')}ms) | "
+                f"代理={'未配置' if not proxy_url else ('OK' if proxy_ok else proxy_res.get('error'))} | "
+                f"结论={verdict_info['verdict']}"
+            )
+            return schemas.Response(success=True, data={
+                "host": host,
+                "probe_path": probe_path,
+                "dns": {"ok": dns_ok, "ips": ips[:6]},
+                "direct": direct_res,
+                "proxy": {"configured": bool(proxy_url), **(proxy_res or {})},
+                "verdict": verdict_info["verdict"],
+                "severity": verdict_info["severity"],
+                "advice": verdict_info["advice"],
+                "suggest_migrate": verdict_info["suggest_migrate"],
+            })
+        except Exception as e:
+            logger.error(f"【SeedDoctor】连通性诊断异常:{host} | {type(e).__name__}")
+            return schemas.Response(success=False, message=f"诊断失败:{_format_probe_error(e)}")
 
     # =====================================================================
     # API 2~4: Tracker 批量迁移(干跑预览 / 执行 / 一键回滚)

@@ -82,7 +82,36 @@ const _hoisted_46 = {
   key: 3,
   class: "text-caption text-medium-emphasis"
 };
-const _hoisted_47 = { class: "mt-1" };
+const _hoisted_47 = {
+  key: 1,
+  class: "text-caption text-medium-emphasis"
+};
+const _hoisted_48 = { class: "font-weight-medium" };
+const _hoisted_49 = { class: "text-caption mt-1" };
+const _hoisted_50 = { class: "text-caption" };
+const _hoisted_51 = { key: 0 };
+const _hoisted_52 = {
+  key: 1,
+  class: "text-medium-emphasis"
+};
+const _hoisted_53 = { class: "text-caption" };
+const _hoisted_54 = { class: "mr-2" };
+const _hoisted_55 = {
+  key: 0,
+  class: "text-error"
+};
+const _hoisted_56 = { class: "text-caption" };
+const _hoisted_57 = {
+  key: 0,
+  class: "text-medium-emphasis"
+};
+const _hoisted_58 = { class: "mr-2" };
+const _hoisted_59 = {
+  key: 0,
+  class: "text-error"
+};
+const _hoisted_60 = { class: "text-caption text-medium-emphasis" };
+const _hoisted_61 = { class: "mt-1" };
 
 const {computed,onMounted,ref} = await importShared('vue');
 
@@ -142,6 +171,9 @@ const triageConfirm = ref({ open: false, deleteFiles: false, items: [], bytes: 0
 
 // Tab 4: History & Rollback
 const historyData = ref({ history: [], snapshots: [] });
+
+// Connectivity Diagnose Dialog
+const diagDialog = ref({ open: false, host: '', loading: false, error: '', data: null });
 
 function toast(text, color = 'success') {
   snack.value = { show: true, text, color };
@@ -206,11 +238,39 @@ function jumpToMigrate(host) {
   activeTab.value = 'migrate';
 }
 
-function jumpToTriage(host) {
+function jumpToTriage(h) {
+  const host = typeof h === 'string' ? h : (h?.host || '');
   triageForm.value.host = host;
+  if (h && typeof h === 'object') {
+    const picked = [];
+    if (h.unregistered > 0) picked.push('unregistered');
+    if (h.missing_files > 0) picked.push('missing_files');
+    if (h.timeout > 0) picked.push('timeout');
+    if (h.error > 0) picked.push('error');
+    triageForm.value.issues = picked.length
+      ? picked
+      : ['unregistered', 'missing_files', 'timeout', 'error'];
+  }
   triageResult.value = null;
   activeTab.value = 'triage';
   runTriageScan();
+}
+
+async function openDiagnose(host) {
+  diagDialog.value = { open: true, host, loading: true, error: '', data: null };
+  try {
+    diagDialog.value.data = await req('post', '/diagnose', { host });
+  } catch (e) {
+    diagDialog.value.error = describeError(e);
+  } finally {
+    diagDialog.value.loading = false;
+  }
+}
+
+function migrateFromDiagnose() {
+  const host = diagDialog.value.host;
+  diagDialog.value.open = false;
+  if (host) jumpToMigrate(host);
 }
 
 async function runMigratePreview() {
@@ -388,7 +448,7 @@ return (_ctx, _cache) => {
           }),
           _createVNode(_component_VCol, null, {
             default: _withCtx(() => [
-              _cache[26] || (_cache[26] = _createElementVNode("div", { class: "text-h6" }, "做种诊断与迁移 (SeedDoctor)", -1)),
+              _cache[28] || (_cache[28] = _createElementVNode("div", { class: "text-h6" }, "做种诊断与迁移 (SeedDoctor)", -1)),
               _createElementVNode("div", _hoisted_1, " 上次扫描：" + _toDisplayString(overview.value.scanned_at || '尚未扫描') + " · 下载器 " + _toDisplayString(overview.value.downloaders.length) + " 个 · 种子总数 " + _toDisplayString(overview.value.summary.total) + " 个 ", 1)
             ]),
             _: 1
@@ -405,7 +465,7 @@ return (_ctx, _cache) => {
                 loading: loading.value,
                 onClick: _cache[0] || (_cache[0] = $event => (loadOverview(true)))
               }, {
-                default: _withCtx(() => [...(_cache[27] || (_cache[27] = [
+                default: _withCtx(() => [...(_cache[29] || (_cache[29] = [
                   _createTextVNode(" 重新扫描全部下载器 ", -1)
                 ]))]),
                 _: 1
@@ -448,7 +508,7 @@ return (_ctx, _cache) => {
                 class: "pa-3"
               }, {
                 default: _withCtx(() => [
-                  _cache[28] || (_cache[28] = _createElementVNode("div", { class: "text-caption text-medium-emphasis" }, "正常做种", -1)),
+                  _cache[30] || (_cache[30] = _createElementVNode("div", { class: "text-caption text-medium-emphasis" }, "正常做种", -1)),
                   _createElementVNode("div", _hoisted_2, _toDisplayString(overview.value.summary.working), 1)
                 ]),
                 _: 1
@@ -467,7 +527,7 @@ return (_ctx, _cache) => {
                 class: "pa-3"
               }, {
                 default: _withCtx(() => [
-                  _cache[29] || (_cache[29] = _createElementVNode("div", { class: "text-caption text-medium-emphasis" }, "未注册废种", -1)),
+                  _cache[31] || (_cache[31] = _createElementVNode("div", { class: "text-caption text-medium-emphasis" }, "未注册废种", -1)),
                   _createElementVNode("div", {
                     class: _normalizeClass(["text-h6", overview.value.summary.unregistered ? 'text-error' : ''])
                   }, _toDisplayString(overview.value.summary.unregistered), 3)
@@ -488,7 +548,7 @@ return (_ctx, _cache) => {
                 class: "pa-3"
               }, {
                 default: _withCtx(() => [
-                  _cache[30] || (_cache[30] = _createElementVNode("div", { class: "text-caption text-medium-emphasis" }, "超时 / 离线", -1)),
+                  _cache[32] || (_cache[32] = _createElementVNode("div", { class: "text-caption text-medium-emphasis" }, "超时 / 离线", -1)),
                   _createElementVNode("div", {
                     class: _normalizeClass(["text-h6", overview.value.summary.timeout ? 'text-warning' : ''])
                   }, _toDisplayString(overview.value.summary.timeout), 3)
@@ -509,7 +569,7 @@ return (_ctx, _cache) => {
                 class: "pa-3"
               }, {
                 default: _withCtx(() => [
-                  _cache[31] || (_cache[31] = _createElementVNode("div", { class: "text-caption text-medium-emphasis" }, "文件丢失", -1)),
+                  _cache[33] || (_cache[33] = _createElementVNode("div", { class: "text-caption text-medium-emphasis" }, "文件丢失", -1)),
                   _createElementVNode("div", {
                     class: _normalizeClass(["text-h6", overview.value.summary.missing_files ? 'text-error' : ''])
                   }, _toDisplayString(overview.value.summary.missing_files), 3)
@@ -529,7 +589,7 @@ return (_ctx, _cache) => {
                 class: "pa-3 h-100 d-flex flex-column justify-center"
               }, {
                 default: _withCtx(() => [
-                  _cache[32] || (_cache[32] = _createElementVNode("div", { class: "text-caption text-medium-emphasis mb-1" }, "已接入下载器", -1)),
+                  _cache[34] || (_cache[34] = _createElementVNode("div", { class: "text-caption text-medium-emphasis mb-1" }, "已接入下载器", -1)),
                   _createElementVNode("div", _hoisted_3, [
                     (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(overview.value.downloaders, (d) => {
                       return (_openBlock(), _createBlock(_component_VChip, {
@@ -571,7 +631,7 @@ return (_ctx, _cache) => {
                 value: "overview",
                 "prepend-icon": "mdi-radar"
               }, {
-                default: _withCtx(() => [...(_cache[33] || (_cache[33] = [
+                default: _withCtx(() => [...(_cache[35] || (_cache[35] = [
                   _createTextVNode("全览诊断", -1)
                 ]))]),
                 _: 1
@@ -580,7 +640,7 @@ return (_ctx, _cache) => {
                 value: "migrate",
                 "prepend-icon": "mdi-swap-horizontal-bold"
               }, {
-                default: _withCtx(() => [...(_cache[34] || (_cache[34] = [
+                default: _withCtx(() => [...(_cache[36] || (_cache[36] = [
                   _createTextVNode("Tracker 批量迁移", -1)
                 ]))]),
                 _: 1
@@ -589,7 +649,7 @@ return (_ctx, _cache) => {
                 value: "triage",
                 "prepend-icon": "mdi-shield-check-outline"
               }, {
-                default: _withCtx(() => [...(_cache[35] || (_cache[35] = [
+                default: _withCtx(() => [...(_cache[37] || (_cache[37] = [
                   _createTextVNode("废种安全分诊", -1)
                 ]))]),
                 _: 1
@@ -599,7 +659,7 @@ return (_ctx, _cache) => {
                 "prepend-icon": "mdi-history",
                 onClick: loadHistory
               }, {
-                default: _withCtx(() => [...(_cache[36] || (_cache[36] = [
+                default: _withCtx(() => [...(_cache[38] || (_cache[38] = [
                   _createTextVNode("历史与一键回滚", -1)
                 ]))]),
                 _: 1
@@ -637,7 +697,7 @@ return (_ctx, _cache) => {
                   _createElementVNode("div", _hoisted_7, [
                     _createVNode(_component_VTable, { density: "compact" }, {
                       default: _withCtx(() => [
-                        _cache[39] || (_cache[39] = _createElementVNode("thead", null, [
+                        _cache[42] || (_cache[42] = _createElementVNode("thead", null, [
                           _createElementVNode("tr", null, [
                             _createElementVNode("th", null, "Tracker 域名"),
                             _createElementVNode("th", { style: {"width":"76px"} }, "总数"),
@@ -646,7 +706,7 @@ return (_ctx, _cache) => {
                             _createElementVNode("th", { style: {"width":"84px"} }, "超时/错"),
                             _createElementVNode("th", { style: {"width":"100px"} }, "总体积"),
                             _createElementVNode("th", null, "下载器 / 示例报错"),
-                            _createElementVNode("th", { style: {"width":"168px"} }, "快捷操作")
+                            _createElementVNode("th", { style: {"width":"216px"} }, "快捷操作")
                           ])
                         ], -1)),
                         _createElementVNode("tbody", null, [
@@ -703,22 +763,36 @@ return (_ctx, _cache) => {
                                 _createVNode(_component_VBtn, {
                                   size: "x-small",
                                   variant: "tonal",
+                                  color: "info",
+                                  class: "mr-1",
+                                  disabled: h.host === '(无 Tracker)',
+                                  onClick: $event => (openDiagnose(h.host))
+                                }, {
+                                  default: _withCtx(() => [...(_cache[39] || (_cache[39] = [
+                                    _createTextVNode(" 诊断 ", -1)
+                                  ]))]),
+                                  _: 1
+                                }, 8, ["disabled", "onClick"]),
+                                _createVNode(_component_VBtn, {
+                                  size: "x-small",
+                                  variant: "tonal",
                                   color: "primary",
                                   class: "mr-1",
+                                  disabled: h.host === '(无 Tracker)',
                                   onClick: $event => (jumpToMigrate(h.host))
                                 }, {
-                                  default: _withCtx(() => [...(_cache[37] || (_cache[37] = [
+                                  default: _withCtx(() => [...(_cache[40] || (_cache[40] = [
                                     _createTextVNode(" 换域名 ", -1)
                                   ]))]),
                                   _: 1
-                                }, 8, ["onClick"]),
+                                }, 8, ["disabled", "onClick"]),
                                 _createVNode(_component_VBtn, {
                                   size: "x-small",
                                   variant: "tonal",
                                   color: h.abnormal ? 'error' : 'default',
-                                  onClick: $event => (jumpToTriage(h.host))
+                                  onClick: $event => (jumpToTriage(h))
                                 }, {
-                                  default: _withCtx(() => [...(_cache[38] || (_cache[38] = [
+                                  default: _withCtx(() => [...(_cache[41] || (_cache[41] = [
                                     _createTextVNode(" 分诊 ", -1)
                                   ]))]),
                                   _: 1
@@ -743,7 +817,7 @@ return (_ctx, _cache) => {
                       density: "compact",
                       class: "mb-3"
                     }, {
-                      default: _withCtx(() => [...(_cache[40] || (_cache[40] = [
+                      default: _withCtx(() => [...(_cache[43] || (_cache[43] = [
                         _createTextVNode(" 自动兼容 qBittorrent v4/v5 与 Transmission；仅修改 Tracker URL，", -1),
                         _createElementVNode("b", null, "零文件变动、不触发校验或下载", -1),
                         _createTextVNode("。 执行前自动保存完整回滚快照，随时可在「历史与一键回滚」中无损撤回。 ", -1)
@@ -882,7 +956,7 @@ return (_ctx, _cache) => {
                         loading: busy.value,
                         onClick: runMigratePreview
                       }, {
-                        default: _withCtx(() => [...(_cache[41] || (_cache[41] = [
+                        default: _withCtx(() => [...(_cache[44] || (_cache[44] = [
                           _createTextVNode(" 干跑预览（不修改） ", -1)
                         ]))]),
                         _: 1
@@ -912,9 +986,9 @@ return (_ctx, _cache) => {
                           default: _withCtx(() => [
                             _createVNode(_component_VCardTitle, { class: "text-subtitle-2 d-flex align-center flex-wrap ga-2" }, {
                               default: _withCtx(() => [
-                                _cache[42] || (_cache[42] = _createTextVNode(" 预览结果：命中 ", -1)),
+                                _cache[45] || (_cache[45] = _createTextVNode(" 预览结果：命中 ", -1)),
                                 _createElementVNode("b", null, _toDisplayString(migPreview.value.matched_count), 1),
-                                _cache[43] || (_cache[43] = _createTextVNode(" 条 Tracker ", -1)),
+                                _cache[46] || (_cache[46] = _createTextVNode(" 条 Tracker ", -1)),
                                 (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(migPreview.value.by_downloader, (cnt, dl) => {
                                   return (_openBlock(), _createBlock(_component_VChip, {
                                     key: dl,
@@ -939,7 +1013,7 @@ return (_ctx, _cache) => {
                                     density: "compact"
                                   }, {
                                     default: _withCtx(() => [
-                                      _cache[44] || (_cache[44] = _createElementVNode("thead", null, [
+                                      _cache[47] || (_cache[47] = _createElementVNode("thead", null, [
                                         _createElementVNode("tr", null, [
                                           _createElementVNode("th", { style: {"width":"110px"} }, "下载器"),
                                           _createElementVNode("th", null, "种子"),
@@ -987,7 +1061,7 @@ return (_ctx, _cache) => {
                         density: "compact",
                         class: "mb-3"
                       }, {
-                        default: _withCtx(() => [...(_cache[45] || (_cache[45] = [
+                        default: _withCtx(() => [...(_cache[48] || (_cache[48] = [
                           _createElementVNode("b", null, "跨下载器双向路径共享护栏", -1),
                           _createTextVNode("：扫描时会对比全部下载器内所有存活种子的 ", -1),
                           _createElementVNode("code", null, "content_path", -1),
@@ -1076,7 +1150,7 @@ return (_ctx, _cache) => {
                           loading: busy.value,
                           onClick: runTriageScan
                         }, {
-                          default: _withCtx(() => [...(_cache[46] || (_cache[46] = [
+                          default: _withCtx(() => [...(_cache[49] || (_cache[49] = [
                             _createTextVNode(" 开始安全分诊扫描 ", -1)
                           ]))]),
                           _: 1
@@ -1099,7 +1173,7 @@ return (_ctx, _cache) => {
                                       class: "pa-3"
                                     }, {
                                       default: _withCtx(() => [
-                                        _cache[47] || (_cache[47] = _createElementVNode("div", { class: "text-caption text-success font-weight-medium" }, "🟢 独占目录废种（可连文件删）", -1)),
+                                        _cache[50] || (_cache[50] = _createElementVNode("div", { class: "text-caption text-success font-weight-medium" }, "🟢 独占目录废种（可连文件删）", -1)),
                                         _createElementVNode("div", _hoisted_24, _toDisplayString(triageResult.value.counts.exclusive) + " 个 · 预计释放 " + _toDisplayString(_unref(fmtBytes)(triageResult.value.reclaimable_bytes)), 1)
                                       ]),
                                       _: 1
@@ -1117,7 +1191,7 @@ return (_ctx, _cache) => {
                                       class: "pa-3"
                                     }, {
                                       default: _withCtx(() => [
-                                        _cache[48] || (_cache[48] = _createElementVNode("div", { class: "text-caption text-warning font-weight-medium" }, "🟡 共享目录废种（锁定仅删条目）", -1)),
+                                        _cache[51] || (_cache[51] = _createElementVNode("div", { class: "text-caption text-warning font-weight-medium" }, "🟡 共享目录废种（锁定仅删条目）", -1)),
                                         _createElementVNode("div", _hoisted_25, _toDisplayString(triageResult.value.counts.shared) + " 个（保护辅种）", 1)
                                       ]),
                                       _: 1
@@ -1135,7 +1209,7 @@ return (_ctx, _cache) => {
                                       class: "pa-3"
                                     }, {
                                       default: _withCtx(() => [
-                                        _cache[49] || (_cache[49] = _createElementVNode("div", { class: "text-caption text-info font-weight-medium" }, "🔵 受保护路径废种（锁定仅删条目）", -1)),
+                                        _cache[52] || (_cache[52] = _createElementVNode("div", { class: "text-caption text-info font-weight-medium" }, "🔵 受保护路径废种（锁定仅删条目）", -1)),
                                         _createElementVNode("div", _hoisted_26, _toDisplayString(triageResult.value.counts.protected) + " 个", 1)
                                       ]),
                                       _: 1
@@ -1185,7 +1259,7 @@ return (_ctx, _cache) => {
                                         variant: "text",
                                         onClick: _cache[15] || (_cache[15] = $event => (toggleSelectAll(triageTab.value)))
                                       }, {
-                                        default: _withCtx(() => [...(_cache[50] || (_cache[50] = [
+                                        default: _withCtx(() => [...(_cache[53] || (_cache[53] = [
                                           _createTextVNode("全选 / 反选本组", -1)
                                         ]))]),
                                         _: 1
@@ -1198,7 +1272,7 @@ return (_ctx, _cache) => {
                                         loading: busy.value,
                                         onClick: _cache[16] || (_cache[16] = $event => (openTriageConfirm(triageTab.value, false)))
                                       }, {
-                                        default: _withCtx(() => [...(_cache[51] || (_cache[51] = [
+                                        default: _withCtx(() => [...(_cache[54] || (_cache[54] = [
                                           _createTextVNode(" 仅删选中条目（保留文件） ", -1)
                                         ]))]),
                                         _: 1
@@ -1212,7 +1286,7 @@ return (_ctx, _cache) => {
                                             loading: busy.value,
                                             onClick: _cache[17] || (_cache[17] = $event => (openTriageConfirm('exclusive', true)))
                                           }, {
-                                            default: _withCtx(() => [...(_cache[52] || (_cache[52] = [
+                                            default: _withCtx(() => [...(_cache[55] || (_cache[55] = [
                                               _createTextVNode(" 连同文件删除选中（释放空间） ", -1)
                                             ]))]),
                                             _: 1
@@ -1222,7 +1296,7 @@ return (_ctx, _cache) => {
                                     _createElementVNode("div", _hoisted_28, [
                                       _createVNode(_component_VTable, { density: "compact" }, {
                                         default: _withCtx(() => [
-                                          _cache[53] || (_cache[53] = _createElementVNode("thead", null, [
+                                          _cache[56] || (_cache[56] = _createElementVNode("thead", null, [
                                             _createElementVNode("tr", null, [
                                               _createElementVNode("th", { style: {"width":"42px"} }),
                                               _createElementVNode("th", { style: {"width":"95px"} }, "下载器"),
@@ -1324,7 +1398,7 @@ return (_ctx, _cache) => {
                   }))
                 : (_openBlock(), _createBlock(_component_VCardText, { key: 3 }, {
                     default: _withCtx(() => [
-                      _cache[58] || (_cache[58] = _createElementVNode("div", { class: "text-subtitle-2 mb-2" }, "可一键无损回滚的 Tracker 迁移快照", -1)),
+                      _cache[61] || (_cache[61] = _createElementVNode("div", { class: "text-subtitle-2 mb-2" }, "可一键无损回滚的 Tracker 迁移快照", -1)),
                       (historyData.value.snapshots.length)
                         ? (_openBlock(), _createBlock(_component_VTable, {
                             key: 0,
@@ -1332,7 +1406,7 @@ return (_ctx, _cache) => {
                             class: "mb-4"
                           }, {
                             default: _withCtx(() => [
-                              _cache[56] || (_cache[56] = _createElementVNode("thead", null, [
+                              _cache[59] || (_cache[59] = _createElementVNode("thead", null, [
                                 _createElementVNode("tr", null, [
                                   _createElementVNode("th", { style: {"width":"150px"} }, "时间"),
                                   _createElementVNode("th", null, "替换内容（已脱敏）"),
@@ -1356,7 +1430,7 @@ return (_ctx, _cache) => {
                                             color: "default",
                                             variant: "tonal"
                                           }, {
-                                            default: _withCtx(() => [...(_cache[54] || (_cache[54] = [
+                                            default: _withCtx(() => [...(_cache[57] || (_cache[57] = [
                                               _createTextVNode("已回滚", -1)
                                             ]))]),
                                             _: 1
@@ -1369,7 +1443,7 @@ return (_ctx, _cache) => {
                                             loading: busy.value,
                                             onClick: $event => (doRollback(s.id))
                                           }, {
-                                            default: _withCtx(() => [...(_cache[55] || (_cache[55] = [
+                                            default: _withCtx(() => [...(_cache[58] || (_cache[58] = [
                                               _createTextVNode(" 一键回滚 ", -1)
                                             ]))]),
                                             _: 1
@@ -1382,14 +1456,14 @@ return (_ctx, _cache) => {
                             _: 1
                           }))
                         : (_openBlock(), _createElementBlock("div", _hoisted_41, "暂无 Tracker 替换快照。")),
-                      _cache[59] || (_cache[59] = _createElementVNode("div", { class: "text-subtitle-2 mb-2" }, "最近操作审计日志", -1)),
+                      _cache[62] || (_cache[62] = _createElementVNode("div", { class: "text-subtitle-2 mb-2" }, "最近操作审计日志", -1)),
                       (historyData.value.history.length)
                         ? (_openBlock(), _createBlock(_component_VTable, {
                             key: 2,
                             density: "compact"
                           }, {
                             default: _withCtx(() => [
-                              _cache[57] || (_cache[57] = _createElementVNode("thead", null, [
+                              _cache[60] || (_cache[60] = _createElementVNode("thead", null, [
                                 _createElementVNode("tr", null, [
                                   _createElementVNode("th", { style: {"width":"150px"} }, "时间"),
                                   _createElementVNode("th", { style: {"width":"100px"} }, "动作"),
@@ -1420,24 +1494,141 @@ return (_ctx, _cache) => {
         _: 1
       }),
       _createVNode(_component_VDialog, {
-        modelValue: migConfirmOpen.value,
-        "onUpdate:modelValue": _cache[22] || (_cache[22] = $event => ((migConfirmOpen).value = $event)),
-        "max-width": "460"
+        modelValue: diagDialog.value.open,
+        "onUpdate:modelValue": _cache[22] || (_cache[22] = $event => ((diagDialog.value.open) = $event)),
+        "max-width": "520"
       }, {
         default: _withCtx(() => [
           _createVNode(_component_VCard, null, {
             default: _withCtx(() => [
-              _createVNode(_component_VCardTitle, { class: "text-subtitle-1" }, {
-                default: _withCtx(() => [...(_cache[60] || (_cache[60] = [
-                  _createTextVNode("确认批量替换 Tracker？", -1)
-                ]))]),
+              _createVNode(_component_VCardTitle, { class: "text-subtitle-1 d-flex align-center ga-2" }, {
+                default: _withCtx(() => [
+                  _createVNode(_component_VIcon, {
+                    icon: "mdi-lan-check",
+                    color: "info",
+                    size: "20"
+                  }),
+                  _createElementVNode("span", null, "连通性诊断 · " + _toDisplayString(diagDialog.value.host), 1)
+                ]),
                 _: 1
               }),
               _createVNode(_component_VCardText, { class: "text-body-2" }, {
                 default: _withCtx(() => [
-                  _cache[61] || (_cache[61] = _createTextVNode(" 即将修改 ", -1)),
-                  _createElementVNode("b", null, _toDisplayString(migPreview.value?.matched_count || 0), 1),
-                  _cache[62] || (_cache[62] = _createTextVNode(" 条 Tracker URL（仅改 Tracker，不动磁盘文件，自动保存回滚快照）。确认执行？ ", -1))
+                  (diagDialog.value.loading)
+                    ? (_openBlock(), _createBlock(_component_VProgressLinear, {
+                        key: 0,
+                        indeterminate: "",
+                        color: "info",
+                        class: "mb-3"
+                      }))
+                    : _createCommentVNode("", true),
+                  (diagDialog.value.loading)
+                    ? (_openBlock(), _createElementBlock("div", _hoisted_47, " 正在并行探测 DNS 解析、直连与代理可达性（最长约 5 秒）… "))
+                    : (diagDialog.value.error)
+                      ? (_openBlock(), _createBlock(_component_VAlert, {
+                          key: 2,
+                          type: "error",
+                          variant: "tonal",
+                          density: "compact"
+                        }, {
+                          default: _withCtx(() => [
+                            _createTextVNode(_toDisplayString(diagDialog.value.error), 1)
+                          ]),
+                          _: 1
+                        }))
+                      : (diagDialog.value.data)
+                        ? (_openBlock(), _createElementBlock(_Fragment, { key: 3 }, [
+                            _createVNode(_component_VAlert, {
+                              type: diagDialog.value.data.severity || 'info',
+                              variant: "tonal",
+                              density: "compact",
+                              class: "mb-3"
+                            }, {
+                              default: _withCtx(() => [
+                                _createElementVNode("div", _hoisted_48, _toDisplayString(diagDialog.value.data.verdict), 1),
+                                _createElementVNode("div", _hoisted_49, _toDisplayString(diagDialog.value.data.advice), 1)
+                              ]),
+                              _: 1
+                            }, 8, ["type"]),
+                            _createVNode(_component_VTable, { density: "compact" }, {
+                              default: _withCtx(() => [
+                                _createElementVNode("tbody", null, [
+                                  _createElementVNode("tr", null, [
+                                    _cache[63] || (_cache[63] = _createElementVNode("td", {
+                                      class: "text-caption text-medium-emphasis",
+                                      style: {"width":"110px"}
+                                    }, "DNS 解析", -1)),
+                                    _createElementVNode("td", _hoisted_50, [
+                                      _createVNode(_component_VChip, {
+                                        size: "x-small",
+                                        color: diagDialog.value.data.dns?.ok ? 'success' : 'error',
+                                        variant: "tonal",
+                                        class: "mr-1"
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createTextVNode(_toDisplayString(diagDialog.value.data.dns?.ok ? '正常' : '失败'), 1)
+                                        ]),
+                                        _: 1
+                                      }, 8, ["color"]),
+                                      (diagDialog.value.data.dns?.ips?.length)
+                                        ? (_openBlock(), _createElementBlock("span", _hoisted_51, _toDisplayString(diagDialog.value.data.dns.ips.join(', ')), 1))
+                                        : (_openBlock(), _createElementBlock("span", _hoisted_52, "未解析到 IP"))
+                                    ])
+                                  ]),
+                                  _createElementVNode("tr", null, [
+                                    _cache[64] || (_cache[64] = _createElementVNode("td", { class: "text-caption text-medium-emphasis" }, "直连探测", -1)),
+                                    _createElementVNode("td", _hoisted_53, [
+                                      _createVNode(_component_VChip, {
+                                        size: "x-small",
+                                        color: diagDialog.value.data.direct?.ok ? 'success' : 'error',
+                                        variant: "tonal",
+                                        class: "mr-1"
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createTextVNode(_toDisplayString(diagDialog.value.data.direct?.ok ? `可达 HTTP ${diagDialog.value.data.direct.status}` : '失败'), 1)
+                                        ]),
+                                        _: 1
+                                      }, 8, ["color"]),
+                                      _createElementVNode("span", _hoisted_54, _toDisplayString(diagDialog.value.data.direct?.ms) + " ms", 1),
+                                      (diagDialog.value.data.direct?.error)
+                                        ? (_openBlock(), _createElementBlock("span", _hoisted_55, _toDisplayString(diagDialog.value.data.direct.error), 1))
+                                        : _createCommentVNode("", true)
+                                    ])
+                                  ]),
+                                  _createElementVNode("tr", null, [
+                                    _cache[65] || (_cache[65] = _createElementVNode("td", { class: "text-caption text-medium-emphasis" }, "代理探测", -1)),
+                                    _createElementVNode("td", _hoisted_56, [
+                                      (!diagDialog.value.data.proxy?.configured)
+                                        ? (_openBlock(), _createElementBlock("span", _hoisted_57, " 未检测到 MoviePilot 代理配置 "))
+                                        : (_openBlock(), _createElementBlock(_Fragment, { key: 1 }, [
+                                            _createVNode(_component_VChip, {
+                                              size: "x-small",
+                                              color: diagDialog.value.data.proxy?.ok ? 'success' : 'error',
+                                              variant: "tonal",
+                                              class: "mr-1"
+                                            }, {
+                                              default: _withCtx(() => [
+                                                _createTextVNode(_toDisplayString(diagDialog.value.data.proxy?.ok ? `可达 HTTP ${diagDialog.value.data.proxy.status}` : '失败'), 1)
+                                              ]),
+                                              _: 1
+                                            }, 8, ["color"]),
+                                            _createElementVNode("span", _hoisted_58, _toDisplayString(diagDialog.value.data.proxy?.ms) + " ms", 1),
+                                            (diagDialog.value.data.proxy?.error)
+                                              ? (_openBlock(), _createElementBlock("span", _hoisted_59, _toDisplayString(diagDialog.value.data.proxy.error), 1))
+                                              : _createCommentVNode("", true)
+                                          ], 64))
+                                    ])
+                                  ]),
+                                  _createElementVNode("tr", null, [
+                                    _cache[66] || (_cache[66] = _createElementVNode("td", { class: "text-caption text-medium-emphasis" }, "探测路径", -1)),
+                                    _createElementVNode("td", _hoisted_60, " https://" + _toDisplayString(diagDialog.value.data.host) + _toDisplayString(diagDialog.value.data.probe_path) + "（无凭据探测） ", 1)
+                                  ])
+                                ])
+                              ]),
+                              _: 1
+                            })
+                          ], 64))
+                        : _createCommentVNode("", true)
                 ]),
                 _: 1
               }),
@@ -1446,9 +1637,66 @@ return (_ctx, _cache) => {
                   _createVNode(_component_VSpacer),
                   _createVNode(_component_VBtn, {
                     variant: "text",
-                    onClick: _cache[21] || (_cache[21] = $event => (migConfirmOpen.value = false))
+                    onClick: _cache[21] || (_cache[21] = $event => (diagDialog.value.open = false))
                   }, {
-                    default: _withCtx(() => [...(_cache[63] || (_cache[63] = [
+                    default: _withCtx(() => [...(_cache[67] || (_cache[67] = [
+                      _createTextVNode("关闭", -1)
+                    ]))]),
+                    _: 1
+                  }),
+                  (diagDialog.value.data?.suggest_migrate)
+                    ? (_openBlock(), _createBlock(_component_VBtn, {
+                        key: 0,
+                        color: "primary",
+                        variant: "flat",
+                        "prepend-icon": "mdi-swap-horizontal-bold",
+                        onClick: migrateFromDiagnose
+                      }, {
+                        default: _withCtx(() => [...(_cache[68] || (_cache[68] = [
+                          _createTextVNode(" 去换域名 ", -1)
+                        ]))]),
+                        _: 1
+                      }))
+                    : _createCommentVNode("", true)
+                ]),
+                _: 1
+              })
+            ]),
+            _: 1
+          })
+        ]),
+        _: 1
+      }, 8, ["modelValue"]),
+      _createVNode(_component_VDialog, {
+        modelValue: migConfirmOpen.value,
+        "onUpdate:modelValue": _cache[24] || (_cache[24] = $event => ((migConfirmOpen).value = $event)),
+        "max-width": "460"
+      }, {
+        default: _withCtx(() => [
+          _createVNode(_component_VCard, null, {
+            default: _withCtx(() => [
+              _createVNode(_component_VCardTitle, { class: "text-subtitle-1" }, {
+                default: _withCtx(() => [...(_cache[69] || (_cache[69] = [
+                  _createTextVNode("确认批量替换 Tracker？", -1)
+                ]))]),
+                _: 1
+              }),
+              _createVNode(_component_VCardText, { class: "text-body-2" }, {
+                default: _withCtx(() => [
+                  _cache[70] || (_cache[70] = _createTextVNode(" 即将修改 ", -1)),
+                  _createElementVNode("b", null, _toDisplayString(migPreview.value?.matched_count || 0), 1),
+                  _cache[71] || (_cache[71] = _createTextVNode(" 条 Tracker URL（仅改 Tracker，不动磁盘文件，自动保存回滚快照）。确认执行？ ", -1))
+                ]),
+                _: 1
+              }),
+              _createVNode(_component_VCardActions, null, {
+                default: _withCtx(() => [
+                  _createVNode(_component_VSpacer),
+                  _createVNode(_component_VBtn, {
+                    variant: "text",
+                    onClick: _cache[23] || (_cache[23] = $event => (migConfirmOpen.value = false))
+                  }, {
+                    default: _withCtx(() => [...(_cache[72] || (_cache[72] = [
                       _createTextVNode("取消", -1)
                     ]))]),
                     _: 1
@@ -1459,7 +1707,7 @@ return (_ctx, _cache) => {
                     loading: busy.value,
                     onClick: executeMigrate
                   }, {
-                    default: _withCtx(() => [...(_cache[64] || (_cache[64] = [
+                    default: _withCtx(() => [...(_cache[73] || (_cache[73] = [
                       _createTextVNode("确认执行", -1)
                     ]))]),
                     _: 1
@@ -1475,14 +1723,14 @@ return (_ctx, _cache) => {
       }, 8, ["modelValue"]),
       _createVNode(_component_VDialog, {
         modelValue: triageConfirm.value.open,
-        "onUpdate:modelValue": _cache[24] || (_cache[24] = $event => ((triageConfirm.value.open) = $event)),
+        "onUpdate:modelValue": _cache[26] || (_cache[26] = $event => ((triageConfirm.value.open) = $event)),
         "max-width": "480"
       }, {
         default: _withCtx(() => [
           _createVNode(_component_VCard, null, {
             default: _withCtx(() => [
               _createVNode(_component_VCardTitle, { class: "text-subtitle-1" }, {
-                default: _withCtx(() => [...(_cache[65] || (_cache[65] = [
+                default: _withCtx(() => [...(_cache[74] || (_cache[74] = [
                   _createTextVNode("确认执行废种清理？", -1)
                 ]))]),
                 _: 1
@@ -1490,11 +1738,11 @@ return (_ctx, _cache) => {
               _createVNode(_component_VCardText, { class: "text-body-2" }, {
                 default: _withCtx(() => [
                   _createElementVNode("div", null, [
-                    _cache[66] || (_cache[66] = _createTextVNode("操作方式：", -1)),
+                    _cache[75] || (_cache[75] = _createTextVNode("操作方式：", -1)),
                     _createElementVNode("b", null, _toDisplayString(triageConfirm.value.label), 1)
                   ]),
-                  _createElementVNode("div", _hoisted_47, [
-                    _cache[67] || (_cache[67] = _createTextVNode("选中数量：", -1)),
+                  _createElementVNode("div", _hoisted_61, [
+                    _cache[76] || (_cache[76] = _createTextVNode("选中数量：", -1)),
                     _createElementVNode("b", null, _toDisplayString(triageConfirm.value.items.length), 1),
                     _createTextVNode(" 个（体量 " + _toDisplayString(_unref(fmtBytes)(triageConfirm.value.bytes)) + "）", 1)
                   ]),
@@ -1506,7 +1754,7 @@ return (_ctx, _cache) => {
                         density: "compact",
                         class: "mt-2"
                       }, {
-                        default: _withCtx(() => [...(_cache[68] || (_cache[68] = [
+                        default: _withCtx(() => [...(_cache[77] || (_cache[77] = [
                           _createTextVNode(" 连同磁盘文件删除不可逆；后端仍会在执行瞬间做二次跨下载器路径共享校验，遇共享或受保护路径自动降级为仅删条目。 ", -1)
                         ]))]),
                         _: 1
@@ -1520,9 +1768,9 @@ return (_ctx, _cache) => {
                   _createVNode(_component_VSpacer),
                   _createVNode(_component_VBtn, {
                     variant: "text",
-                    onClick: _cache[23] || (_cache[23] = $event => (triageConfirm.value.open = false))
+                    onClick: _cache[25] || (_cache[25] = $event => (triageConfirm.value.open = false))
                   }, {
-                    default: _withCtx(() => [...(_cache[69] || (_cache[69] = [
+                    default: _withCtx(() => [...(_cache[78] || (_cache[78] = [
                       _createTextVNode("取消", -1)
                     ]))]),
                     _: 1
@@ -1533,7 +1781,7 @@ return (_ctx, _cache) => {
                     loading: busy.value,
                     onClick: executeTriageDelete
                   }, {
-                    default: _withCtx(() => [...(_cache[70] || (_cache[70] = [
+                    default: _withCtx(() => [...(_cache[79] || (_cache[79] = [
                       _createTextVNode(" 确认清理 ", -1)
                     ]))]),
                     _: 1
@@ -1549,7 +1797,7 @@ return (_ctx, _cache) => {
       }, 8, ["modelValue"]),
       _createVNode(_component_VSnackbar, {
         modelValue: snack.value.show,
-        "onUpdate:modelValue": _cache[25] || (_cache[25] = $event => ((snack.value.show) = $event)),
+        "onUpdate:modelValue": _cache[27] || (_cache[27] = $event => ((snack.value.show) = $event)),
         color: snack.value.color,
         timeout: 3500,
         location: "bottom"
@@ -1566,6 +1814,6 @@ return (_ctx, _cache) => {
 }
 
 };
-const Page = /*#__PURE__*/_export_sfc(_sfc_main, [['__scopeId',"data-v-5472b4ff"]]);
+const Page = /*#__PURE__*/_export_sfc(_sfc_main, [['__scopeId',"data-v-55302171"]]);
 
 export { Page as default };

@@ -53,6 +53,9 @@ const triageConfirm = ref({ open: false, deleteFiles: false, items: [], bytes: 0
 // Tab 4: History & Rollback
 const historyData = ref({ history: [], snapshots: [] })
 
+// Connectivity Diagnose Dialog
+const diagDialog = ref({ open: false, host: '', loading: false, error: '', data: null })
+
 function toast(text, color = 'success') {
   snack.value = { show: true, text, color }
 }
@@ -116,11 +119,39 @@ function jumpToMigrate(host) {
   activeTab.value = 'migrate'
 }
 
-function jumpToTriage(host) {
+function jumpToTriage(h) {
+  const host = typeof h === 'string' ? h : (h?.host || '')
   triageForm.value.host = host
+  if (h && typeof h === 'object') {
+    const picked = []
+    if (h.unregistered > 0) picked.push('unregistered')
+    if (h.missing_files > 0) picked.push('missing_files')
+    if (h.timeout > 0) picked.push('timeout')
+    if (h.error > 0) picked.push('error')
+    triageForm.value.issues = picked.length
+      ? picked
+      : ['unregistered', 'missing_files', 'timeout', 'error']
+  }
   triageResult.value = null
   activeTab.value = 'triage'
   runTriageScan()
+}
+
+async function openDiagnose(host) {
+  diagDialog.value = { open: true, host, loading: true, error: '', data: null }
+  try {
+    diagDialog.value.data = await req('post', '/diagnose', { host })
+  } catch (e) {
+    diagDialog.value.error = describeError(e)
+  } finally {
+    diagDialog.value.loading = false
+  }
+}
+
+function migrateFromDiagnose() {
+  const host = diagDialog.value.host
+  diagDialog.value.open = false
+  if (host) jumpToMigrate(host)
 }
 
 async function runMigratePreview() {
@@ -356,7 +387,7 @@ onMounted(async () => {
                 <th style="width:84px">超时/错</th>
                 <th style="width:100px">总体积</th>
                 <th>下载器 / 示例报错</th>
-                <th style="width:168px">快捷操作</th>
+                <th style="width:216px">快捷操作</th>
               </tr>
             </thead>
             <tbody>
@@ -382,11 +413,18 @@ onMounted(async () => {
                   </div>
                 </td>
                 <td class="text-no-wrap">
-                  <VBtn size="x-small" variant="tonal" color="primary" class="mr-1" @click="jumpToMigrate(h.host)">
+                  <VBtn size="x-small" variant="tonal" color="info" class="mr-1"
+                        :disabled="h.host === '(无 Tracker)'"
+                        @click="openDiagnose(h.host)">
+                    诊断
+                  </VBtn>
+                  <VBtn size="x-small" variant="tonal" color="primary" class="mr-1"
+                        :disabled="h.host === '(无 Tracker)'"
+                        @click="jumpToMigrate(h.host)">
                     换域名
                   </VBtn>
                   <VBtn size="x-small" variant="tonal" :color="h.abnormal ? 'error' : 'default'"
-                        @click="jumpToTriage(h.host)">
+                        @click="jumpToTriage(h)">
                     分诊
                   </VBtn>
                 </td>
@@ -668,6 +706,84 @@ onMounted(async () => {
         <div v-else class="text-caption text-medium-emphasis">暂无操作记录。</div>
       </VCardText>
     </VCard>
+
+    <!-- Diagnose Dialog -->
+    <VDialog v-model="diagDialog.open" max-width="520">
+      <VCard>
+        <VCardTitle class="text-subtitle-1 d-flex align-center ga-2">
+          <VIcon icon="mdi-lan-check" color="info" size="20" />
+          <span>连通性诊断 · {{ diagDialog.host }}</span>
+        </VCardTitle>
+        <VCardText class="text-body-2">
+          <VProgressLinear v-if="diagDialog.loading" indeterminate color="info" class="mb-3" />
+          <div v-if="diagDialog.loading" class="text-caption text-medium-emphasis">
+            正在并行探测 DNS 解析、直连与代理可达性（最长约 5 秒）…
+          </div>
+          <VAlert v-else-if="diagDialog.error" type="error" variant="tonal" density="compact">
+            {{ diagDialog.error }}
+          </VAlert>
+          <template v-else-if="diagDialog.data">
+            <VAlert :type="diagDialog.data.severity || 'info'" variant="tonal" density="compact" class="mb-3">
+              <div class="font-weight-medium">{{ diagDialog.data.verdict }}</div>
+              <div class="text-caption mt-1">{{ diagDialog.data.advice }}</div>
+            </VAlert>
+            <VTable density="compact">
+              <tbody>
+                <tr>
+                  <td class="text-caption text-medium-emphasis" style="width:110px">DNS 解析</td>
+                  <td class="text-caption">
+                    <VChip size="x-small" :color="diagDialog.data.dns?.ok ? 'success' : 'error'" variant="tonal" class="mr-1">
+                      {{ diagDialog.data.dns?.ok ? '正常' : '失败' }}
+                    </VChip>
+                    <span v-if="diagDialog.data.dns?.ips?.length">{{ diagDialog.data.dns.ips.join(', ') }}</span>
+                    <span v-else class="text-medium-emphasis">未解析到 IP</span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="text-caption text-medium-emphasis">直连探测</td>
+                  <td class="text-caption">
+                    <VChip size="x-small" :color="diagDialog.data.direct?.ok ? 'success' : 'error'" variant="tonal" class="mr-1">
+                      {{ diagDialog.data.direct?.ok ? `可达 HTTP ${diagDialog.data.direct.status}` : '失败' }}
+                    </VChip>
+                    <span class="mr-2">{{ diagDialog.data.direct?.ms }} ms</span>
+                    <span v-if="diagDialog.data.direct?.error" class="text-error">{{ diagDialog.data.direct.error }}</span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="text-caption text-medium-emphasis">代理探测</td>
+                  <td class="text-caption">
+                    <span v-if="!diagDialog.data.proxy?.configured" class="text-medium-emphasis">
+                      未检测到 MoviePilot 代理配置
+                    </span>
+                    <template v-else>
+                      <VChip size="x-small" :color="diagDialog.data.proxy?.ok ? 'success' : 'error'" variant="tonal" class="mr-1">
+                        {{ diagDialog.data.proxy?.ok ? `可达 HTTP ${diagDialog.data.proxy.status}` : '失败' }}
+                      </VChip>
+                      <span class="mr-2">{{ diagDialog.data.proxy?.ms }} ms</span>
+                      <span v-if="diagDialog.data.proxy?.error" class="text-error">{{ diagDialog.data.proxy.error }}</span>
+                    </template>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="text-caption text-medium-emphasis">探测路径</td>
+                  <td class="text-caption text-medium-emphasis">
+                    https://{{ diagDialog.data.host }}{{ diagDialog.data.probe_path }}（无凭据探测）
+                  </td>
+                </tr>
+              </tbody>
+            </VTable>
+          </template>
+        </VCardText>
+        <VCardActions>
+          <VSpacer />
+          <VBtn variant="text" @click="diagDialog.open = false">关闭</VBtn>
+          <VBtn v-if="diagDialog.data?.suggest_migrate" color="primary" variant="flat"
+                prepend-icon="mdi-swap-horizontal-bold" @click="migrateFromDiagnose">
+            去换域名
+          </VBtn>
+        </VCardActions>
+      </VCard>
+    </VDialog>
 
     <!-- Confirm Migrate Dialog -->
     <VDialog v-model="migConfirmOpen" max-width="460">
